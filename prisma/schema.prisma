@@ -173,6 +173,7 @@ model ProductOption {
 }
 
 model ProductVariant {
+  isActive      Boolean  @default(true)
   id            Int      @id @default(autoincrement())
   productId     Int
   sizeOptionId  Int?

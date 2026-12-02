@@ -102,29 +102,13 @@ export class OrdersService {
       );
     }
 
-    // 이 상품에 옵션 자체가 있는지 확인(있는데 optionValues가 비면 400)
-    const hasAnyOptions = await tx.productOption.findFirst({
-      where: { productId },
-      select: { id: true },
-    });
-
-    // 옵션 없는 상품(=DEFAULT variant) 허용
-    if (!hasAnyOptions) {
+    // 과거 주문을 위해 남긴 옵션은 기본 조합의 판매를 막지 않는다.
+    if (!sizeValue && !colorValue) {
       const v = await tx.productVariant.findFirst({
-        where: { productId, sizeOptionId: null, colorOptionId: null },
+        where: { productId, isActive: true, sizeOptionId: null, colorOptionId: null },
         select: { id: true },
       });
-      if (!v) {
-        throw new NotFoundException({
-          ...ERR.VARIANT_NOT_FOUND,
-          details: { productId, reason: 'no default variant' },
-        } as any);
-      }
-      return v.id;
-    }
-
-    // 옵션 있는 상품인데 optionValues가 둘 다 비어있으면 명세상 400
-    if (!sizeValue && !colorValue) {
+      if (v) return v.id;
       throw new HttpException(
         {
           code: 'VALIDATION_ERROR',
@@ -176,7 +160,7 @@ export class OrdersService {
     const colorId = colorOpt?.id ?? null;
 
     const found = await tx.productVariant.findFirst({
-      where: { productId, sizeOptionId: sizeId, colorOptionId: colorId },
+      where: { productId, isActive: true, sizeOptionId: sizeId, colorOptionId: colorId },
       select: { id: true },
     });
 
@@ -325,7 +309,10 @@ export class OrdersService {
 
         // 재고 차감(hold): stock >= qty일 때만 decrement
         const dec = await tx.productVariant.updateMany({
-          where: { id: it.variantId, stock: { gte: it.qty } },
+          where: {
+            id: it.variantId, isActive: true, stock: { gte: it.qty },
+            product: { isActive: true, categorySlug: { not: 'look' } },
+          },
           data: { stock: { decrement: it.qty } },
         });
 
