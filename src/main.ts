@@ -13,7 +13,7 @@ async function bootstrap() {
 
   app.setGlobalPrefix('api/v1');
 
-  const originEnv = process.env.CORS_ORIGIN ?? 'http://localhost:3000';
+  const originEnv = process.env.CORS_ORIGIN ?? 'http://localhost:3001';
   const allowedOrigins = originEnv
     .split(',')
     .map((s) => s.trim())
@@ -60,7 +60,7 @@ async function bootstrap() {
 
   app.use(express.static(path.join(process.cwd(), 'public')));
 
-  const port = Number(process.env.PORT ?? 8080);
+  const port = Number(process.env.PORT ?? 8081);
   await app.listen(port);
   console.log(`🚀 API running on port ${port} (prefix: /api/v1)`);
   console.log('[CORS] allowed origins:', allowedOrigins);

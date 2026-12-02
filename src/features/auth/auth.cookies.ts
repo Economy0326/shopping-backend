@@ -1,5 +1,10 @@
 import type { CookieOptions, Response } from 'express';
 
+export function refreshCookieName() {
+  return process.env.REFRESH_COOKIE_NAME ||
+    (process.env.NODE_ENV === 'production' ? 'refresh_token' : 'shopping_refresh_token');
+}
+
 function getSameSite(): CookieOptions['sameSite'] {
   const sameSiteRaw = String(
     process.env.COOKIE_SAMESITE ?? 'lax',
@@ -44,7 +49,7 @@ export function setRefreshCookie(res: Response, token: string) {
     14 * 86_400_000,
   );
 
-  res.cookie('refresh_token', token, {
+  res.cookie(refreshCookieName(), token, {
     httpOnly: true,
     secure,
     sameSite,
@@ -60,7 +65,7 @@ export function clearRefreshCookie(res: Response) {
 
   const domain = (process.env.COOKIE_DOMAIN ?? '').trim();
 
-  res.clearCookie('refresh_token', {
+  res.clearCookie(refreshCookieName(), {
     httpOnly: true,
     secure,
     sameSite,

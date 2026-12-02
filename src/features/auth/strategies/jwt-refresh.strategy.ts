@@ -6,6 +6,7 @@ import {
   type StrategyOptionsWithRequest,
 } from 'passport-jwt';
 import type { Request } from 'express';
+import { refreshCookieName } from '../auth.cookies';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { ERR } from '../../../shared/errors';
@@ -24,7 +25,7 @@ function getCookies(req: Request): Record<string, string | undefined> {
 }
 
 function cookieExtractor(req: Request): string | null {
-  return getCookies(req).refresh_token ?? null;
+  return getCookies(req)[refreshCookieName()] ?? null;
 }
 
 @Injectable()
@@ -46,7 +47,7 @@ export class JwtRefreshStrategy extends PassportStrategy(
     req: Request,
     payload: RefreshJwtPayload,
   ): Promise<CurrentUser> {
-    const refreshToken = getCookies(req).refresh_token;
+    const refreshToken = getCookies(req)[refreshCookieName()];
 
     if (!refreshToken) {
       throw new UnauthorizedException({
