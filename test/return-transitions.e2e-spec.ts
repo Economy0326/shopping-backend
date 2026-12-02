@@ -81,8 +81,7 @@ it('translates concurrent return inserts into one request and one domain conflic
     const send = async () => {
       const res = await request(app.getHttpServer())
         .post('/api/v1/orders/' + f.id + '/return-request')
-        .query({ phone })
-        .send({ reason: 'fixture' });
+        .send({ phone, reason: 'fixture' });
       return { status: res.status, body: res.body };
     };
     const results = await queued(

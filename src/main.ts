@@ -34,8 +34,8 @@ async function bootstrap() {
         return;
       }
 
-      console.error('[CORS] Blocked origin:', requestOrigin);
-      callback(new Error(`Not allowed by CORS: ${requestOrigin}`), false);
+      console.error('[CORS] Blocked origin');
+      callback(new Error('Not allowed by CORS'), false);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

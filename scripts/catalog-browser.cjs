@@ -169,6 +169,10 @@ async function smoke() {
       'Isolated Chrome: authenticated edit, stock, reference, active selection and cookie checks passed',
       before,
     );
+    await require('./checkout-browser.cjs')({
+      browser, db, front, api, productId: id,
+      postAsAdmin: (endpoint, data) => post(endpoint, data, auth),
+    });
   } finally {
     try {
       if (browser) await browser.close();
