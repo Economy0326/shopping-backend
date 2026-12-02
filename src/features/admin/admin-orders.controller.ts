@@ -123,7 +123,7 @@ export class AdminOrdersController {
       where: { id },
       include: {
         return: true,
-        items: true,
+        items: { orderBy: { variantId: 'asc' } },
         refundLogs: true,
       },
     });

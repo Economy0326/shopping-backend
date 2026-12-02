@@ -80,6 +80,7 @@ try {
     ['-h', '127.0.0.1', '-p', String(port), '-U', role, 'shopping_test'],
     { ...env, PGPASSWORD: password },
   );
+  run(process.execPath, ['test/verify-cluster.cjs'], env);
   const deploy = (args = []) =>
     run(
       process.execPath,

@@ -4,6 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { DB_INT_MAX } from '../../shared/db-int';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AdminUpsertProductDto, VariantEditDto } from './dto/admin-product.dto';
 import { parsePageSize } from '../../shared/pagination';
@@ -189,7 +190,7 @@ export class AdminProductsService {
         productId === null
           ? await tx.product.create({
               data: baseData,
-              select: { id: true },
+              select: { id: true, price: true, isActive: true },
             })
           : await tx.product.update({
               where: { id: productId },
@@ -205,7 +206,7 @@ export class AdminProductsService {
                 lookMdUrl: dto.lookMdUrl,
                 isActive: dto.isActive,
               },
-              select: { id: true },
+              select: { id: true, price: true, isActive: true },
             });
 
       if (dto.images) {
@@ -224,6 +225,17 @@ export class AdminProductsService {
 
       if (dto.variantEdits) {
         await this.editVariants(tx, product.id, dto.variantEdits);
+      }
+      if (productId !== null && product.isActive && !isLook &&
+          (dto.price !== undefined || dto.variantEdits || dto.isActive === true)) {
+        const price = product.price ?? 0;
+        const invalid = await tx.productVariant.findFirst({
+          where: { productId, isActive: true, OR: [
+            { priceDelta: { lt: -price } }, { priceDelta: { gt: DB_INT_MAX - price } },
+          ] },
+          select: { id: true },
+        });
+        if (invalid) throw new BadRequestException('옵션을 포함한 판매 단가의 범위를 확인하세요.');
       }
       if (productId === null && dto.optionGroups) {
         const groups = dto.optionGroups
@@ -346,7 +358,9 @@ export class AdminProductsService {
     edits: VariantEditDto[],
   ) {
     const seen = new Set<number>();
-    for (const edit of edits) {
+    // 새 조합은 아직 잠금을 경쟁할 행이 없다.
+    const ordered = [...edits].sort((a, b) => (a.id ?? Infinity) - (b.id ?? Infinity));
+    for (const edit of ordered) {
       if (
         edit.stock !== undefined &&
         (!Number.isSafeInteger(edit.stock) || edit.stock < 0)

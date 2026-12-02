@@ -27,7 +27,7 @@ export class OrdersMaintenance implements OnModuleInit, OnModuleDestroy {
     const now = new Date();
     const targets = await this.prisma.order.findMany({
       where: { status: OrderStatus.AWAITING_DEPOSIT, expiresAt: { lt: now } },
-      include: { items: true },
+      include: { items: { orderBy: { variantId: 'asc' } } },
       take: 50,
     });
 

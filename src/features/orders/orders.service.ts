@@ -9,6 +9,7 @@ import { OrderStatus, ReturnStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ERR } from '../../shared/errors';
 import { makeId } from '../../shared/ids';
+import { DB_INT_MAX } from '../../shared/db-int';
 import { transitionOrder } from './order-transition';
 import { parsePageSize } from '../../shared/pagination';
 import { CreateOrderDto } from './dto/create-order.dto';
@@ -95,9 +96,9 @@ export class OrdersService {
     ) {
       throw new HttpException(
         {
-          code: 'VALIDATION_ERROR',
+          code: 'INVALID_OPTION_COMBINATION',
           message: 'optionValues 값이 비어있습니다',
-          details: { productId, optionValues: params.optionValues },
+          details: { productId },
         },
         400,
       );
@@ -112,7 +113,7 @@ export class OrdersService {
       if (v) return v.id;
       throw new HttpException(
         {
-          code: 'VALIDATION_ERROR',
+          code: 'INVALID_OPTION_COMBINATION',
           message: '옵션이 있는 상품은 optionValues가 필요합니다',
           details: { productId },
         },
@@ -139,9 +140,9 @@ export class OrdersService {
     if (sizeValue && !sizeOpt) {
       throw new HttpException(
         {
-          code: 'VALIDATION_ERROR',
+          code: 'INVALID_OPTION_COMBINATION',
           message: 'optionValues.size가 상품 옵션과 일치하지 않습니다',
-          details: { productId, size: sizeValue },
+          details: { productId },
         },
         400,
       );
@@ -149,9 +150,9 @@ export class OrdersService {
     if (colorValue && !colorOpt) {
       throw new HttpException(
         {
-          code: 'VALIDATION_ERROR',
+          code: 'INVALID_OPTION_COMBINATION',
           message: 'optionValues.color가 상품 옵션과 일치하지 않습니다',
-          details: { productId, color: colorValue },
+          details: { productId },
         },
         400,
       );
@@ -170,7 +171,6 @@ export class OrdersService {
         ...ERR.VARIANT_NOT_FOUND,
         details: {
           productId,
-          optionValues: params.optionValues,
           sizeId,
           colorId,
         },
@@ -200,7 +200,7 @@ export class OrdersService {
     return this.prisma.$transaction(async (tx) => {
       // receiver.address 정규화 (zip/zipcode 모두 허용)
       const zip =
-        dto.receiver.address?.zip ?? dto.receiver.address?.zipcode ?? '';
+        (dto.receiver.address?.zip ?? dto.receiver.address?.zipcode ?? '').trim();
       if (!zip) {
         throw new HttpException(
           {
@@ -212,31 +212,19 @@ export class OrdersService {
         );
       }
 
-      // items 정규화 (variantId 확정)
-      const normalizedItems: Array<{
-        productId: number;
-        qty: number;
-        variantId: number;
-      }> = [];
-      for (const it of dto.items) {
-        //  optionValues undefined 방지 + 레거시 options 흡수(원치 않으면 options 부분 제거)
-        const ovRaw = it.optionValues ?? {};
-        const optionValues: OptionValues = {
-          size: ovRaw.size,
-          color: ovRaw.color,
-        };
-
+      const byVariant = new Map<number, { productId: number; qty: number; variantId: number }>();
+      for (const item of dto.items) {
         const variantId = await this.resolveVariantId(tx, {
-          productId: it.productId,
-          optionValues,
+          productId: item.productId, optionValues: item.optionValues ?? {},
         });
-
-        normalizedItems.push({
-          productId: it.productId,
-          qty: it.qty,
-          variantId,
-        });
+        const qty = (byVariant.get(variantId)?.qty ?? 0) + item.qty;
+        if (!Number.isSafeInteger(item.qty) || item.qty < 1 || qty > DB_INT_MAX) {
+          throw new HttpException({ code: 'VALIDATION_ERROR', message: '주문 수량 범위를 확인하세요.' }, 400);
+        }
+        byVariant.set(variantId, { productId: item.productId, qty, variantId });
       }
+      // 입력 순서가 다른 주문도 같은 순서로 재고 행을 잠근다.
+      const normalizedItems = [...byVariant.values()].sort((a, b) => a.variantId - b.variantId);
 
       // products 한번에 읽기
       const productIds = Array.from(
@@ -308,6 +296,14 @@ export class OrdersService {
           );
         }
 
+        const basePrice = p.price ?? 0;
+        const unitPrice = basePrice + (v.priceDelta ?? 0);
+        const total = grandTotal + unitPrice * it.qty;
+        if (basePrice < 0 || unitPrice < 0 || unitPrice > DB_INT_MAX || total > DB_INT_MAX) {
+          throw new HttpException({ code: 'INVALID_ORDER_AMOUNT', message: '상품 가격 또는 주문 총액 범위를 확인하세요.' }, 400);
+        }
+        grandTotal = total;
+
         // 재고 차감(hold): stock >= qty일 때만 decrement
         const dec = await tx.productVariant.updateMany({
           where: {
@@ -324,9 +320,7 @@ export class OrdersService {
           } as any);
         }
 
-        const unitPrice = (p.price ?? 0) + (v.priceDelta ?? 0);
-        const lineTotal = unitPrice * it.qty;
-        grandTotal += lineTotal;
+
 
         // 사용자에게 보여줄 옵션 요약(snapshot)
         const size = v.sizeOption?.value;
@@ -580,7 +574,7 @@ export class OrdersService {
   async cancelRequest(user: CurrentUser | null, id: string, phone?: string) {
     const order = await this.prisma.order.findUnique({
       where: { id },
-      include: { items: true },
+      include: { items: { orderBy: { variantId: 'asc' } } },
     });
 
     if (!order) {

@@ -7,8 +7,12 @@ import {
   IsOptional,
   IsString,
   Min,
+  Max,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
+
+import { DB_INT_MAX } from '../../../shared/db-int';
 
 class OptionGroupOptionDto {
   @IsString() value!: string;
@@ -43,7 +47,7 @@ export class AdminUpsertProductDto {
   @IsString() categorySlug!: string;
   @IsString() name!: string;
 
-  @IsOptional() @IsInt() price?: number;
+  @ValidateIf((_, value) => value !== undefined) @IsInt() @Min(0) @Max(DB_INT_MAX) price?: number;
   @IsOptional() @IsString() description?: string;
 
   @IsOptional() @IsString() sizeGuideText?: string;

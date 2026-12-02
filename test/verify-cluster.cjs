@@ -26,4 +26,8 @@ async function verifyCluster() {
   }
 }
 module.exports = verifyCluster;
+if (require.main === module) verifyCluster().catch(() => {
+  console.error('Could not verify the isolated test cluster');
+  process.exitCode = 1;
+});
 if (typeof beforeAll === 'function') beforeAll(verifyCluster);
