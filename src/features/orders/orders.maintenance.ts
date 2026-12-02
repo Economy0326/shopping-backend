@@ -1,16 +1,21 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OrderStatus } from '@prisma/client';
 
 @Injectable()
-export class OrdersMaintenance implements OnModuleInit {
+export class OrdersMaintenance implements OnModuleInit, OnModuleDestroy {
+  private timer?: NodeJS.Timeout;
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit() {
     // 1분마다 돌림(개발/소규모)
-    setInterval(() => {
+    this.timer = setInterval(() => {
       void this.tick().catch(() => undefined);
     }, 60_000);
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.timer);
   }
 
   private async tick() {
