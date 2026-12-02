@@ -103,7 +103,12 @@ export class AdminOrdersController {
     @Param('id') id: string,
     @Body() body: { amount: number; memo: string },
   ) {
-    if (typeof body?.amount !== 'number' || !body?.memo?.trim()) {
+    if (
+      !Number.isSafeInteger(body?.amount) ||
+      body.amount < 0 ||
+      typeof body.memo !== 'string' ||
+      !body.memo.trim()
+    ) {
       throw new HttpException(
         {
           code: 'VALIDATION_ERROR',
@@ -138,6 +143,20 @@ export class AdminOrdersController {
       );
     }
 
+    if (
+      order.return.status === ReturnStatus.REFUNDED ||
+      order.refundLogs.length > 0
+    ) {
+      throw new HttpException(
+        {
+          code: 'REFUND_ALREADY_PROCESSED',
+          message: '이미 환불 처리된 주문입니다',
+          details: { id },
+        },
+        409,
+      );
+    }
+
     if (order.return.status !== ReturnStatus.APPROVED) {
       throw new HttpException(
         {
@@ -149,14 +168,14 @@ export class AdminOrdersController {
       );
     }
 
-    if (order.refundLogs?.length > 0) {
+    if (body.amount !== order.grandTotal) {
       throw new HttpException(
         {
-          code: 'REFUND_ALREADY_PROCESSED',
-          message: '이미 환불 처리된 주문입니다',
-          details: { id },
+          code: 'VALIDATION_ERROR',
+          message: '환불 금액이 주문 당시 총액과 일치해야 합니다',
+          details: {},
         },
-        409,
+        400,
       );
     }
 
@@ -180,7 +199,7 @@ export class AdminOrdersController {
       await tx.refundLog.create({
         data: {
           orderId: id,
-          amount: body.amount,
+          amount: order.grandTotal,
           memo: body.memo.trim(),
         },
       });

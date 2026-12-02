@@ -23,11 +23,14 @@ export async function product(db: PrismaService, stock = 1, price = 100) {
   return { productId: p.id, variantId: p.variants[0].id };
 }
 
-export function buy(db: PrismaService, ...products: { productId: number }[]) {
+export function buy(
+  db: PrismaService,
+  ...products: { productId: number; qty?: number }[]
+) {
   return new OrdersService(db).create(null, {
-    items: products.map(({ productId }) => ({
+    items: products.map(({ productId, qty = 1 }) => ({
       productId,
-      qty: 1,
+      qty,
       optionValues: {},
     })),
     payment: { method: 'BANK_TRANSFER' },

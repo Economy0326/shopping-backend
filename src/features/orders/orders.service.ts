@@ -647,7 +647,7 @@ export class OrdersService {
   ) {
     const order = await this.prisma.order.findUnique({
       where: { id },
-      include: { return: true },
+      select: { status: true, userId: true, receiverPhone: true },
     });
 
     if (!order) {
@@ -666,26 +666,25 @@ export class OrdersService {
       );
     }
 
-    if (order.return) {
-      throw new HttpException(
-        {
-          ...ERR.RETURN_ALREADY_EXISTS,
-          details: { returnId: order.return.id },
-        },
-        409,
-      );
-    }
-
-    const ret = await this.prisma.return.create({
+    const [created] = await this.prisma.return.createManyAndReturn({
       data: {
         orderId: id,
         status: ReturnStatus.REQUESTED,
         reason: reason ?? null,
         memo: memo ?? null,
       },
+      skipDuplicates: true,
       select: { id: true, status: true },
     });
+    if (created) return created;
 
-    return { id: ret.id, status: ret.status };
+    const existing = await this.prisma.return.findUniqueOrThrow({
+      where: { orderId: id },
+      select: { id: true },
+    });
+    throw new HttpException(
+      { ...ERR.RETURN_ALREADY_EXISTS, details: { returnId: existing.id } },
+      409,
+    );
   }
 }

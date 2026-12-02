@@ -47,42 +47,10 @@ export class AdminReturnsController {
   @Post(':id/approve')
   @HttpCode(200)
   async approve(@Param('id') id: string, @Body() body: { memo?: string }) {
-    const ret = await this.prisma.return.findUnique({
-      where: { id: Number(id) },
-      select: { id: true, status: true },
+    return this.decide(Number(id), {
+      status: ReturnStatus.APPROVED,
+      memo: body?.memo ?? null,
     });
-
-    if (!ret) {
-      throw new HttpException(
-        {
-          code: 'RETURN_NOT_FOUND',
-          message: '반품 정보를 찾을 수 없습니다',
-          details: { id },
-        },
-        404,
-      );
-    }
-
-    if (ret.status !== ReturnStatus.REQUESTED) {
-      throw new HttpException(
-        {
-          code: 'INVALID_RETURN_STATUS',
-          message: 'REQUESTED 상태에서만 승인할 수 있습니다',
-          details: { status: ret.status },
-        },
-        400,
-      );
-    }
-
-    await this.prisma.return.update({
-      where: { id: ret.id },
-      data: {
-        status: ReturnStatus.APPROVED,
-        memo: body?.memo ?? null,
-      },
-    });
-
-    return true;
   }
 
   @Post(':id/reject')
@@ -91,11 +59,31 @@ export class AdminReturnsController {
     @Param('id') id: string,
     @Body() body: { reason?: string; memo?: string },
   ) {
-    const ret = await this.prisma.return.findUnique({
-      where: { id: Number(id) },
-      select: { id: true, status: true },
+    return this.decide(Number(id), {
+      status: ReturnStatus.REJECTED,
+      reason: body?.reason?.trim() || '반품 불가',
+      memo: body?.memo?.trim() || null,
     });
+  }
 
+  private async decide(
+    id: number,
+    data: {
+      status: 'APPROVED' | 'REJECTED';
+      memo: string | null;
+      reason?: string;
+    },
+  ) {
+    const changed = await this.prisma.return.updateMany({
+      where: { id, status: ReturnStatus.REQUESTED },
+      data,
+    });
+    if (changed.count === 1) return true;
+
+    const ret = await this.prisma.return.findUnique({
+      where: { id },
+      select: { status: true },
+    });
     if (!ret) {
       throw new HttpException(
         {
@@ -106,27 +94,13 @@ export class AdminReturnsController {
         404,
       );
     }
-
-    if (ret.status !== ReturnStatus.REQUESTED) {
-      throw new HttpException(
-        {
-          code: 'INVALID_RETURN_STATUS',
-          message: 'REQUESTED 상태에서만 거절할 수 있습니다',
-          details: { status: ret.status },
-        },
-        400,
-      );
-    }
-
-    await this.prisma.return.update({
-      where: { id: ret.id },
-      data: {
-        status: ReturnStatus.REJECTED,
-        reason: body?.reason?.trim() || '반품 불가',
-        memo: body?.memo?.trim() || null,
+    throw new HttpException(
+      {
+        code: 'INVALID_RETURN_STATUS',
+        message: '요청 상태인 반품만 처리할 수 있습니다',
+        details: { status: ret.status },
       },
-    });
-
-    return true;
+      400,
+    );
   }
 }
