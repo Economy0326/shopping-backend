@@ -13,6 +13,7 @@ import { JwtAccessGuard } from '../auth/guards/jwt-access.guard';
 import { AdminGuard } from '../../shared/guards/admin.guard';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OrderShipDto } from '../orders/dto/order-ship.dto';
+import { transitionOrder } from '../orders/order-transition';
 import { OrderStatus, ReturnStatus } from '@prisma/client';
 import { ERR } from '../../shared/errors';
 import { OrderMapper } from '../orders/mappers/order.mapper';
@@ -62,40 +63,15 @@ export class AdminOrdersController {
   @Post(':id/deposit-confirm')
   @HttpCode(200)
   async deposit(@Param('id') id: string) {
-    const o = await this.prisma.order.findUnique({ where: { id } });
-    if (!o)
-      throw new HttpException({ ...ERR.ORDER_NOT_FOUND, details: { id } }, 404);
-
-    if (o.status !== OrderStatus.AWAITING_DEPOSIT) {
-      throw new HttpException(
-        { ...ERR.INVALID_ORDER_STATUS, details: { status: o.status } },
-        400,
-      );
-    }
-
-    await this.prisma.order.update({
-      where: { id },
-      data: { status: OrderStatus.DEPOSIT_CONFIRMED },
+    return transitionOrder(this.prisma, id, OrderStatus.AWAITING_DEPOSIT, {
+      status: OrderStatus.DEPOSIT_CONFIRMED,
     });
-
-    return true;
   }
 
   @Post(':id/ship')
   @HttpCode(200)
   async ship(@Param('id') id: string, @Body() dto: OrderShipDto) {
-    const o = await this.prisma.order.findUnique({ where: { id } });
-    if (!o)
-      throw new HttpException({ ...ERR.ORDER_NOT_FOUND, details: { id } }, 404);
-
-    if (o.status !== OrderStatus.DEPOSIT_CONFIRMED) {
-      throw new HttpException(
-        { ...ERR.INVALID_ORDER_STATUS, details: { status: o.status } },
-        400,
-      );
-    }
-
-    // carrier 표준화해서 저장 (대소문자/공백/하이픈 흡수)
+    // 저장하는 송장은 최초 발송 요청에서 확정한다.
     const carrier = String(dto?.carrier ?? '')
       .trim()
       .toUpperCase()
@@ -104,41 +80,21 @@ export class AdminOrdersController {
     // trackingNo도 trim해서 저장(공백만 들어오는 케이스 방지)
     const trackingNo = String(dto?.trackingNo ?? '').trim();
 
-    await this.prisma.order.update({
-      where: { id },
-      data: {
-        status: OrderStatus.SHIPPED,
-        shippedAt: new Date(),
-        carrier: carrier || null,
-        trackingNo: trackingNo || null,
-      },
+    return transitionOrder(this.prisma, id, OrderStatus.DEPOSIT_CONFIRMED, {
+      status: OrderStatus.SHIPPED,
+      shippedAt: new Date(),
+      carrier: carrier || null,
+      trackingNo: trackingNo || null,
     });
-
-    return true;
   }
 
   @Post(':id/deliver')
   @HttpCode(200)
   async deliver(@Param('id') id: string) {
-    const o = await this.prisma.order.findUnique({ where: { id } });
-    if (!o)
-      throw new HttpException({ ...ERR.ORDER_NOT_FOUND, details: { id } }, 404);
-
-    if (o.status === OrderStatus.DELIVERED) return true;
-
-    if (o.status !== OrderStatus.SHIPPED) {
-      throw new HttpException(
-        { ...ERR.INVALID_ORDER_STATUS, details: { status: o.status } },
-        400,
-      );
-    }
-
-    await this.prisma.order.update({
-      where: { id },
-      data: { status: OrderStatus.DELIVERED, deliveredAt: new Date() },
+    return transitionOrder(this.prisma, id, OrderStatus.SHIPPED, {
+      status: OrderStatus.DELIVERED,
+      deliveredAt: new Date(),
     });
-
-    return true;
   }
 
   @Post(':id/refund-log')

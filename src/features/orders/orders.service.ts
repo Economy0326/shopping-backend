@@ -9,6 +9,7 @@ import { OrderStatus, ReturnStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ERR } from '../../shared/errors';
 import { makeId } from '../../shared/ids';
+import { transitionOrder } from './order-transition';
 import { parsePageSize } from '../../shared/pagination';
 import { CreateOrderDto } from './dto/create-order.dto';
 import type { CurrentUser, QueryParams } from '../../shared/current-user';
@@ -571,21 +572,9 @@ export class OrdersService {
 
     this.ensureOrderAccess(user, order, phone);
 
-    if (order.status === OrderStatus.DELIVERED) return true;
-
-    if (order.status !== OrderStatus.SHIPPED) {
-      throw new HttpException(
-        { ...ERR.INVALID_ORDER_STATUS, details: { status: order.status } },
-        400,
-      );
-    }
-
-    await this.prisma.order.update({
-      where: { id },
-      data: { status: OrderStatus.DELIVERED, deliveredAt: new Date() },
+    return transitionOrder(this.prisma, id, OrderStatus.SHIPPED, {
+      status: OrderStatus.DELIVERED, deliveredAt: new Date(),
     });
-
-    return true;
   }
 
   async cancelRequest(user: CurrentUser | null, id: string, phone?: string) {
