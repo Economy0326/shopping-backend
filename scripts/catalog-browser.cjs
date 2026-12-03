@@ -174,6 +174,7 @@ async function smoke() {
       postAsAdmin: (endpoint, data) => post(endpoint, data, auth),
     });
     await require('./session-cart-browser.cjs')({ browser, db, front, api, productId: id });
+    await require('./operations-browser.cjs')({ page, db, front, api, orderId: order.id });
   } finally {
     try {
       if (browser) await browser.close();
