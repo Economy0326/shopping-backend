@@ -44,37 +44,29 @@ function parseDurationToMs(input: string, fallbackMs: number) {
 }
 
 export function setRefreshCookie(res: Response, token: string) {
-  const secure = String(process.env.COOKIE_SECURE ?? 'false') === 'true';
-  const sameSite = getSameSite();
-
-  const domain = (process.env.COOKIE_DOMAIN ?? '').trim();
-
   const maxAge = parseDurationToMs(
     process.env.REFRESH_EXPIRES_IN ?? '14d',
     14 * 86_400_000,
   );
 
   res.cookie(refreshCookieName(), token, {
-    httpOnly: true,
-    secure,
-    sameSite,
-    domain: domain.length ? domain : undefined,
-    path: '/',
+    ...refreshCookieOptions(),
     maxAge,
   });
 }
 
 export function clearRefreshCookie(res: Response) {
-  const secure = String(process.env.COOKIE_SECURE ?? 'false') === 'true';
+  res.clearCookie(refreshCookieName(), refreshCookieOptions());
+}
+
+function refreshCookieOptions(): CookieOptions {
   const sameSite = getSameSite();
-
-  const domain = (process.env.COOKIE_DOMAIN ?? '').trim();
-
-  res.clearCookie(refreshCookieName(), {
+  return {
     httpOnly: true,
-    secure,
+    secure: process.env.NODE_ENV === 'production' ||
+      sameSite === 'none' || process.env.COOKIE_SECURE === 'true',
     sameSite,
-    domain: domain.length ? domain : undefined,
+    domain: process.env.COOKIE_DOMAIN?.trim() || undefined,
     path: '/',
-  });
+  };
 }
