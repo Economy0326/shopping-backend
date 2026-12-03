@@ -9,7 +9,7 @@ const db = new PrismaService();
 let app: Awaited<ReturnType<typeof checkoutApp>>;
 beforeAll(async () => { app = await checkoutApp(); });
 afterAll(async () => { await app?.close(); await db.$disconnect(); });
-function send(body: unknown, key: string) {
+function send(body: Omit<ReturnType<typeof checkoutBody>, 'items'> & { items: unknown[] }, key: string) {
   return request(app.getHttpServer()).post('/api/v1/orders').set('Idempotency-Key', key).send(body);
 }
 

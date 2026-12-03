@@ -26,7 +26,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await app?.close(); await db.$disconnect(); });
 
-function post(body: unknown, key: string, token?: string) {
+function post(body: Omit<ReturnType<typeof checkoutBody>, 'items'> & { items: unknown[] }, key: string, token?: string) {
   const req = request(app.getHttpServer()).post('/api/v1/orders').set('Idempotency-Key', key);
   if (token) req.set('Authorization', 'Bearer ' + token);
   return req.send(body);
