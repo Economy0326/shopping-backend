@@ -127,11 +127,16 @@ try {
     INSERT INTO "Product"(id,"categorySlug",name,"updatedAt") VALUES (-1,'upgrade','old',now());
     INSERT INTO "ProductVariant"(id,"productId",stock,"updatedAt") VALUES (-1,-1,3,now());
     INSERT INTO "Order"(id,"expiresAt","receiverName","receiverPhone",zip,address1,address2,"grandTotal") VALUES ('upgrade',now(),'fixture','0','0','','',9);
-    INSERT INTO "OrderItem"(id,"orderId","productId","variantId",qty,price,name) VALUES ('old','upgrade',-1,-1,1,9,'old');`);
+    INSERT INTO "OrderItem"(id,"orderId","productId","variantId",qty,price,name) VALUES ('old','upgrade',-1,-1,1,9,'old');
+    INSERT INTO "RefundLog"(id,"orderId",amount) VALUES ('old-refund','upgrade',9);`);
   deploy();
   sql(`DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM "OrderItem" i JOIN "ProductVariant" v ON v.id=i."variantId"
     WHERE i.id='old' AND v.id=-1 AND v.stock=3 AND v."isActive" AND i.price=9 AND i."orderId"='upgrade')
     THEN RAISE EXCEPTION 'upgrade lost inventory or reference'; END IF; END $$;`);
+  sql(`DO $$ BEGIN IF EXISTS(SELECT 1 FROM "CheckoutAttempt")
+    OR NOT EXISTS(SELECT 1 FROM "Order" WHERE id='upgrade' AND "grandTotal"=9)
+    OR NOT EXISTS(SELECT 1 FROM "RefundLog" WHERE id='old-refund' AND "orderId"='upgrade' AND amount=9)
+    THEN RAISE EXCEPTION 'unexpected legacy checkout migration'; END IF; END $$;`);
   if (process.argv[2] === '--browser')
     run(process.execPath, ['scripts/catalog-browser.cjs'], env);
   else

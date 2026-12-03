@@ -5,7 +5,7 @@ import { HttpExceptionFilter } from '../src/shared/http-exception.filter';
 import { ResponseTransformInterceptor } from '../src/shared/response-transform.interceptor';
 import { phone } from './order-workflow.fixture';
 
-export async function checkoutApp() {
+export async function checkoutApp(configure?: (app: import('@nestjs/common').INestApplication) => void) {
   const module = await Test.createTestingModule({
     imports: [AppModule],
   }).compile();
@@ -20,6 +20,7 @@ export async function checkoutApp() {
   );
   app.useGlobalFilters(new HttpExceptionFilter());
   app.useGlobalInterceptors(new ResponseTransformInterceptor());
+  configure?.(app);
   await app.init();
   return app;
 }

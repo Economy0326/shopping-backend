@@ -7,6 +7,7 @@ import {
   Query,
   UseGuards,
   HttpCode,
+  Headers,
 } from '@nestjs/common';
 import { JwtAccessGuard } from '../auth/guards/jwt-access.guard';
 import { OrderAccessGuard } from './order-access.guard';
@@ -26,8 +27,8 @@ export class OrdersController {
   @UseGuards(OrderAccessGuard)
   @Post()
   @HttpCode(200)
-  async create(@User() user: CurrentUser | null, @Body() dto: CreateOrderDto) {
-    return this.orders.create(user, dto);
+  async create(@User() user: CurrentUser | null, @Body() dto: CreateOrderDto, @Headers('idempotency-key') key?: string) {
+    return this.orders.create(user, dto, key);
   }
 
   @UseGuards(OrderAccessGuard)

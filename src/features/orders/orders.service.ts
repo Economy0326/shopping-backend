@@ -15,6 +15,8 @@ import { parsePageSize } from '../../shared/pagination';
 import { CreateOrderDto } from './dto/create-order.dto';
 import type { CurrentUser, QueryParams } from '../../shared/current-user';
 
+import { checkoutAttempt, replayCheckout } from './checkout-attempt';
+
 type TxClient = Prisma.TransactionClient;
 
 function addHours(d: Date, h: number) {
@@ -181,7 +183,7 @@ export class OrdersService {
   }
 
   // items는 optionValues 기반만 허용
-  async create(user: CurrentUser | null, dto: CreateOrderDto) {
+  async create(user: CurrentUser | null, dto: CreateOrderDto, key?: string) {
     if (!dto.items?.length) {
       throw new HttpException(
         {
@@ -196,8 +198,14 @@ export class OrdersService {
     const now = new Date();
     const expiresAt = addHours(now, 12);
     const orderId = makeId('O');
+    const userId = user ? this.toUserId(user) : null;
+    const attempt = checkoutAttempt(key, userId, dto);
 
     return this.prisma.$transaction(async (tx) => {
+      if (attempt) {
+        const previous = await replayCheckout(tx, attempt);
+        if (previous) return previous;
+      }
       // receiver.address 정규화 (zip/zipcode 모두 허용)
       const zip =
         (dto.receiver.address?.zip ?? dto.receiver.address?.zipcode ?? '').trim();
@@ -338,12 +346,12 @@ export class OrdersService {
         });
       }
 
-      const userId = user ? this.toUserId(user) : null;
 
       const order = await tx.order.create({
         data: {
           id: orderId,
           userId,
+          checkoutAttempt: attempt ? { create: attempt } : undefined,
           status: OrderStatus.AWAITING_DEPOSIT,
           createdAt: now,
           expiresAt,
@@ -368,7 +376,7 @@ export class OrdersService {
       });
 
       return { id: order.id };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   async list(user: CurrentUser, query: QueryParams) {

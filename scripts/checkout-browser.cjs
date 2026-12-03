@@ -60,6 +60,27 @@ module.exports = async function checkoutBrowser({
       await page.getByPlaceholder('입금자명').fill('fixture');
       await page.locator('#agree').check();
       if (member) await page.locator('#saveDefault').uncheck();
+      let committed;
+      let attemptKey;
+      const readState = async () => ({
+        orders: await db.order.count({ where: { items: { some: { productId } } } }),
+        receipts: await db.checkoutAttempt.count(),
+        stock: (await db.productVariant.aggregate({ where: { productId }, _sum: { stock: true } }))._sum.stock,
+      });
+      const before = await readState();
+      if (member) {
+        await page.route(api + '/orders', async route => {
+          const upstream = await route.fetch();
+          assert.equal(upstream.status(), 200);
+          committed = (await upstream.json()).data.id;
+          assert.ok(await db.order.findUnique({ where: { id: committed } }));
+          attemptKey = route.request().headers()['idempotency-key'];
+          await route.abort('failed');
+        }, { times: 1 });
+        await page.getByRole('button', { name: '주문 생성', exact: true }).click();
+        await page.getByText('주문 결과를 확인하지 못했습니다', { exact: true }).waitFor();
+        assert.deepEqual(await readState(), { orders: before.orders + 1, receipts: before.receipts + 1, stock: before.stock - 1 });
+      }
       const submitted = page.waitForResponse(
         (res) =>
           res.url() === api + '/orders' && res.request().method() === 'POST',
@@ -70,6 +91,14 @@ module.exports = async function checkoutBrowser({
       const response = await submitted;
       assert.equal(response.status(), 200);
       const id = (await response.json()).data.id;
+      if (member) {
+        assert.equal(id, committed);
+        assert.ok(attemptKey);
+        assert.equal(response.request().headers()['idempotency-key'], attemptKey);
+        const after = await readState();
+        assert.deepEqual(after, { orders: before.orders + 1, receipts: before.receipts + 1, stock: before.stock - 1 });
+        console.info('Chrome post-commit response loss and replay', { before, after });
+      }
       await page.waitForURL(
         front + (member ? '/order/' : '/guest-orders/') + id,
       );

@@ -199,7 +199,15 @@ model ProductVariant {
   @@index([colorOptionId])
 }
 
+model CheckoutAttempt {
+  scopeKey    String @id @db.Char(64)
+  requestHash String @db.Char(64)
+  orderId     String @unique
+  order       Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
 model Order {
+  checkoutAttempt CheckoutAttempt?
   id String @id
 
   userId Int?
