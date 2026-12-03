@@ -195,8 +195,35 @@ export class AuthService {
     return { accessToken: session.accessToken };
   }
 
+  private async expiredAccessSession(
+    bearer: string,
+  ): Promise<SessionIdentity | undefined> {
+    try {
+      const claims = await this.jwt.verifyAsync<
+        SessionIdentity & { type: string; exp: number }
+      >(bearer, {
+        secret: process.env.JWT_ACCESS_SECRET!,
+        algorithms: ['HS256'],
+        ignoreExpiration: true,
+      });
+      if (
+        claims.type === 'access' &&
+        Number.isSafeInteger(claims.sub) &&
+        claims.sub > 0 &&
+        typeof claims.sid === 'string' &&
+        claims.sid.length > 0 &&
+        Number.isSafeInteger(claims.exp) &&
+        claims.exp <= Math.floor(Date.now() / 1000)
+      )
+        return { sub: claims.sub, sid: claims.sid };
+    } catch {
+      // 서명이 유효한 access 토큰만 쿠키와 대조한다.
+    }
+  }
+
   async logout(
     access: AccessJwtPayload | undefined,
+    bearer: string | null,
     cookie: string | null,
     res: Response,
   ) {
@@ -214,10 +241,17 @@ export class AuthService {
       }
     }
     // 다른 탭이 로그인하면 쿠키와 이 요청의 access 토큰이 서로 다른 세션일 수 있다.
+    // 만료된 access 토큰은 쿠키 보호에만 쓰고 아래의 폐기 대상에는 사용하지 않는다.
+    const presented =
+      access ??
+      (cookieIdentity && bearer
+        ? await this.expiredAccessSession(bearer)
+        : undefined);
     const preserveCookie =
-      access &&
+      presented &&
       cookieIdentity &&
-      (access.sub !== cookieIdentity.sub || access.sid !== cookieIdentity.sid);
+      (presented.sub !== cookieIdentity.sub ||
+        presented.sid !== cookieIdentity.sid);
     const accessIdentity = access?.sid
       ? { sub: access.sub, sid: access.sid }
       : undefined;

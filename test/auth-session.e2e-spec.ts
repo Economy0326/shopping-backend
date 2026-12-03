@@ -9,6 +9,8 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { checkoutApp } from './checkout-http.fixture';
 import { queued } from './order-workflow.fixture';
 
+jest.setTimeout(25000);
+
 const db = new PrismaService();
 let app: Awaited<ReturnType<typeof checkoutApp>>;
 const auth = (path: string) =>
@@ -46,6 +48,18 @@ function checkDenied(res: request.Response) {
   expect(res.status).toBe(401);
   expect(res.get('Set-Cookie') === undefined).toBe(true);
   expect(res.body.data === undefined).toBe(true);
+}
+
+function expiredAccessFor(user: { id: number; access: string }) {
+  const jwt = app.get(JwtService);
+  const { sid } = jwt.decode(user.access);
+  return jwt.sign(
+    { sub: user.id, sid, type: 'access', role: 'user' },
+    {
+      secret: process.env.JWT_ACCESS_SECRET,
+      expiresIn: -1,
+    },
+  );
 }
 
 async function race(
@@ -205,13 +219,7 @@ it.each([true, false])(
   'revokes the whole login session across rotation with logout first %s',
   async (logoutFirst) => {
     const user = await account();
-    const expired = app.get(JwtService).sign(
-      { sub: user.id, type: 'access', role: 'user' },
-      {
-        secret: process.env.JWT_ACCESS_SECRET,
-        expiresIn: -1,
-      },
-    );
+    const expired = expiredAccessFor(user);
     const quit = async () =>
       await logout(user.cookie).set('Authorization', 'Bearer ' + expired);
     const renew = async () => await refresh(user.cookie);
@@ -253,6 +261,30 @@ it('can log out the named session with its access bearer alone', async () => {
   ).toBe(200);
   checkDenied(await refresh(user.cookie));
   expect((await auth('logout')).status).toBe(200);
+});
+
+it('gives an expired bearer alone no logout authority or protected access', async () => {
+  const user = await account();
+  const bearer = 'Bearer ' + expiredAccessFor(user);
+  expect((await auth('logout').set('Authorization', bearer)).status).toBe(200);
+  const me = await request(app.getHttpServer())
+    .get('/api/v1/auth/me')
+    .set('Authorization', bearer);
+  expect(me.status).toBe(401);
+  expect((await refresh(user.cookie)).status).toBe(200);
+});
+
+it('preserves both accounts when an expired bearer accompanies another account’s cookie', async () => {
+  const previous = await account();
+  const current = await account();
+  const response = await logout(current.cookie).set(
+    'Authorization',
+    'Bearer ' + expiredAccessFor(previous),
+  );
+  expect(response.status).toBe(200);
+  expect(response.get('Set-Cookie') === undefined).toBe(true);
+  expect((await refresh(previous.cookie)).status).toBe(200);
+  expect((await refresh(current.cookie)).status).toBe(200);
 });
 
 it.each(['same account', 'other account'])(

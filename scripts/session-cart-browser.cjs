@@ -70,6 +70,37 @@ module.exports = async function sessionCartBrowser({ browser, db, front, api, pr
     await button('선택 상품 결제하기').click();
     await page.getByRole('heading', { name: '주문서 작성' }).waitFor();
     console.info('Isolated Chrome: checkout restored after 1 refresh, guest and B empty, A selection restored, logout revoked session');
+
+    await page.goto(front + '/auth/signup');
+    await button('LOGOUT').waitFor();
+    const email = randomUUID() + '@example.invalid';
+    const password = randomUUID();
+    await page.getByPlaceholder('이메일', { exact: true }).fill(email);
+    await page.getByPlaceholder('비밀번호', { exact: true }).fill(password);
+    await page.getByPlaceholder('비밀번호 확인', { exact: true }).fill(password);
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const registrationStarted = page.waitForRequest(req => req.url() === api + '/auth/register' && req.method() === 'POST');
+    await page.route(api + '/auth/register', async route => {
+      await gate;
+      await route.continue();
+    }, { times: 1 });
+    await button('회원가입').click();
+    await registrationStarted;
+    const logoutDone = page.waitForResponse(res => res.url() === api + '/auth/logout' && res.request().method() === 'POST');
+    try {
+      await button('LOGOUT').click();
+      await button('LOGIN').waitFor();
+    } finally {
+      release();
+    }
+    assert.equal((await logoutDone).status(), 200);
+    const registered = await db.user.findUniqueOrThrow({ where: { email } });
+    assert.equal(await db.refreshSession.count({ where: { userId: registered.id, revokedAt: null } }), 0);
+    await page.reload();
+    await button('LOGIN').waitFor();
+    assert.ok(!(await context.cookies()).some(cookie => cookie.name === 'shopping_refresh_token'));
+    console.info('Isolated Chrome: logout during account switch, new active sessions 0, guest after reload');
   } finally {
     await context.close();
   }

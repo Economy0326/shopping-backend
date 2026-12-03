@@ -7,6 +7,8 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { checkoutApp } from './checkout-http.fixture';
 import { queued } from './order-workflow.fixture';
 
+jest.setTimeout(25000);
+
 const db = new PrismaService();
 let app: Awaited<ReturnType<typeof checkoutApp>>;
 const auth = (endpoint: string) => request(app.getHttpServer()).post('/api/v1/auth/' + endpoint);

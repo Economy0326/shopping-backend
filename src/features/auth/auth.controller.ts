@@ -10,6 +10,7 @@ import {
   NotImplementedException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { ExtractJwt } from 'passport-jwt';
 import { readRefreshCookie } from './auth.cookies';
 import type { RefreshProof } from './auth-session';
 import type { AccessJwtPayload } from './strategies/jwt-access.strategy';
@@ -59,7 +60,12 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    return this.auth.logout(user, readRefreshCookie(req), res);
+    return this.auth.logout(
+      user,
+      ExtractJwt.fromAuthHeaderAsBearerToken()(req),
+      readRefreshCookie(req),
+      res,
+    );
   }
 
   @UseGuards(JwtAccessGuard)
