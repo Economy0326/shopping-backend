@@ -40,7 +40,11 @@ export class AdminReturnsController {
       if (term && !/^[a-z0-9-]+$/i.test(term)) throw invalid();
       if (term) where.orderId = { contains: term, mode: 'insensitive' };
     }
-    if (!Number.isSafeInteger(skip) || !Number.isSafeInteger(take)) throw invalid();
+    for (const value of [query.page, query.size]) {
+      if (value !== undefined && (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) ||
+          !Number.isSafeInteger(Number(value)))) throw invalid();
+    }
+    if (!Number.isSafeInteger(skip)) throw invalid();
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.return.count({ where }),
       this.prisma.return.findMany({
@@ -57,7 +61,7 @@ export class AdminReturnsController {
           createdAt: true,
         },
       }),
-    ]);
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 
     return { data: rows, meta: { page, size, total } };
   }

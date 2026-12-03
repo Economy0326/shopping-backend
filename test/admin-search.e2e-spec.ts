@@ -61,4 +61,8 @@ it('filters the entire return list and total before pagination', async () => {
   expect(blank.body.meta.total).toBe(0);
   await list({status:'wrong'}).expect(400);
   await list({q:'x'.repeat(101)}).expect(400);
+  await list({page:'1.5'}).expect(400);
+  await list({size:'invalid'}).expect(400);
+  const invalid = await list({q:'example@invalid'}).expect(400);
+  expect(JSON.stringify(invalid.body)).not.toContain('example@invalid');
 });
