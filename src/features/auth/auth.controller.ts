@@ -7,6 +7,7 @@ import {
   Res,
   UseGuards,
   HttpCode,
+  NotImplementedException,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { readRefreshCookie } from './auth.cookies';
@@ -21,8 +22,7 @@ import { User } from '../../shared/decorators/user.decorator';
 import type { CurrentUser } from '../../shared/current-user';
 import { OptionalJwtAccessGuard } from './guards/optional-jwt-access.guard';
 import { ChangePasswordDto } from './dto/change-password.dto';
-import { PasswordResetRequestDto } from './dto/password-reset-request.dto';
-import { PasswordResetConfirmDto } from './dto/password-reset-confirm.dto';
+
 @Controller('auth')
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
@@ -72,19 +72,12 @@ export class AuthController {
     return this.auth.changePassword(user.sub, dto);
   }
 
-  @Post('password-reset/request')
-  @HttpCode(200)
-  async passwordResetRequest(@Body() dto: PasswordResetRequestDto) {
-    return this.auth.passwordResetRequest(dto.email);
-  }
-
-  @Post('password-reset/confirm')
-  @HttpCode(200)
-  async passwordResetConfirm(
-    @Body() dto: PasswordResetConfirmDto,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    return this.auth.passwordResetConfirm(dto.token, dto.newPassword, res);
+  @Post(['password-reset/request', 'password-reset/confirm'])
+  passwordRecoveryUnavailable() {
+    throw new NotImplementedException({
+      code: 'PASSWORD_RECOVERY_UNAVAILABLE',
+      message: '이메일을 통한 비밀번호 재설정은 현재 제공하지 않습니다.',
+    });
   }
 
   @UseGuards(JwtRefreshGuard)

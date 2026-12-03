@@ -23,10 +23,7 @@ import { ChangePasswordDto } from './dto/change-password.dto';
 
 // type은 클래스 밖에서 선언
 type SessionUser = { id: number; email: string; role: 'user' | 'admin' };
-type PasswordResetPayload = {
-  sub: number;
-  type: 'pw-reset';
-};
+
 
 // "15m", "14d" 같은 env 값을 seconds(number)로 변환
 function parseExpiresToSeconds(input: string | undefined, fallbackSec: number) {
@@ -113,12 +110,7 @@ export class AuthService {
     };
   }
 
-  private async revokeAllRefreshSessions(userId: number) {
-    await this.prisma.refreshSession.updateMany({
-      where: { userId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-  }
+
 
   async register(dto: RegisterDto, res: Response) {
     const exist = await this.prisma.user.findUnique({
@@ -269,76 +261,17 @@ export class AuthService {
 
     const newHash = await bcrypt.hash(dto.newPassword, 10);
 
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { password: newHash },
-    });
-
-    // 비번 변경 시 모든 refresh 세션 폐기
-    await this.revokeAllRefreshSessions(userId);
-
-    return true;
-  }
-
-  async passwordResetRequest(email: string) {
-    // Always succeed to avoid user enumeration
-    const user = await this.prisma.user.findUnique({
-      where: { email },
-      select: { id: true, email: true },
-    });
-    if (!user) return true;
-
-    const expiresInSec = parseExpiresToSeconds(
-      process.env.PW_RESET_EXPIRES_IN,
-      60 * 60,
-    ); // default 1h
-    const token = await this.jwt.signAsync(
-      { sub: user.id, type: 'pw-reset' },
-      {
-        secret: process.env.JWT_PASSWORD_RESET_SECRET!,
-        expiresIn: expiresInSec,
-      },
-    );
-
-    return true;
-  }
-
-  async passwordResetConfirm(
-    token: string,
-    newPassword: string,
-    res: Response,
-  ) {
-    try {
-      const payload = await this.jwt.verifyAsync<PasswordResetPayload>(token, {
-        secret: process.env.JWT_PASSWORD_RESET_SECRET!,
-      });
-      if (!payload || payload.type !== 'pw-reset' || !payload.sub) {
-        throw new Error('invalid token');
-      }
-
-      const userId = Number(payload.sub);
-      const user = await this.prisma.user.findUnique({
-        where: { id: userId },
-        select: { id: true },
-      });
-      if (!user) throw new Error('user not found');
-
-      const newHash = await bcrypt.hash(newPassword, 10);
-      await this.prisma.user.update({
-        where: { id: userId },
+    await this.prisma.$transaction(async tx => {
+      // 검증한 해시가 그대로인 사용자 행을 먼저 갱신해 로그인 및 회전과 순서를 맞춘다.
+      const updated = await tx.user.updateMany({
+        where: { id: userId, password: user.password },
         data: { password: newHash },
       });
-
-      // ✅ reset 성공 시 refresh cookie clear + 모든 세션 revoke
-      clearRefreshCookie(res);
-      await this.revokeAllRefreshSessions(userId);
-
-      return true;
-    } catch {
-      throw new HttpException(
-        { ...ERR.INVALID_TOKEN, details: {} },
-        HttpStatus.BAD_REQUEST,
-      );
-    }
+      if (updated.count !== 1) {
+        throw new HttpException(ERR.AUTH_INVALID_CREDENTIALS, HttpStatus.UNAUTHORIZED);
+      }
+      await revokeRefreshSessions(tx, userId);
+    });
+    return true;
   }
 }
