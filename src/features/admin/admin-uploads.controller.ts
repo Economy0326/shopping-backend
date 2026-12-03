@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Controller,
+  FileTypeValidator,
   HttpCode,
   Post,
   UploadedFile,
@@ -23,6 +24,16 @@ const r2 = new S3Client({
   },
 });
 
+const imageFormats = [
+  { mime: 'image/jpeg', extension: 'jpg' },
+  { mime: 'image/png', extension: 'png' },
+  { mime: 'image/webp', extension: 'webp' },
+  { mime: 'image/gif', extension: 'gif' },
+].map((format) => ({
+  ...format,
+  validator: new FileTypeValidator({ fileType: new RegExp(`^${format.mime}$`) }),
+}));
+
 @UseGuards(JwtAccessGuard, AdminGuard)
 @Controller('admin/uploads')
 export class AdminUploadsController {
@@ -30,37 +41,28 @@ export class AdminUploadsController {
   @HttpCode(200)
   @UseInterceptors(
     FileInterceptor('file', {
-      // diskStorage 제거 → memoryStorage(기본) 사용
-      limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
+      limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 0 },
     }),
   )
   async upload(@UploadedFile() file: Express.Multer.File) {
     if (!file) {
       throw new BadRequestException('파일이 필요합니다.');
     }
-    if (!file.buffer) {
-      // 혹시 설정이 꼬여 disk로 들어오면 안전하게 막기
-      throw new BadRequestException(
-        '파일 버퍼가 없습니다. (memoryStorage 설정을 확인하세요)',
-      );
+    const format = imageFormats.find(({ mime }) => mime === file.mimetype);
+    if (!format || !(await format.validator.isValid(file))) {
+      throw new BadRequestException('JPEG, PNG, WebP 또는 GIF 이미지를 선택하세요.');
     }
-
-    const safeOriginalName = (file.originalname || 'file').replace(
-      /[^\w.\-() ]+/g,
-      '_',
-    );
-    const key = `uploads/${Date.now()}-${randomUUID()}-${safeOriginalName}`;
+    const key = `uploads/${randomUUID()}.${format.extension}`;
+    const publicUrl = `${process.env.R2_PUBLIC_URL!.replace(/\/+$/, '')}/${key}`;
 
     await r2.send(
       new PutObjectCommand({
         Bucket: process.env.R2_BUCKET!,
         Key: key,
         Body: file.buffer,
-        ContentType: file.mimetype,
+        ContentType: format.mime,
       }),
     );
-
-    const publicUrl = `${process.env.R2_PUBLIC_URL!.replace(/\/+$/, '')}/${key}`;
 
     return { url: publicUrl, key };
   }
