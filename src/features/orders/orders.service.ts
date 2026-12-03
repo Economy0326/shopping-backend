@@ -221,12 +221,10 @@ export class OrdersService {
       }
 
       const confirmsPrices = dto.items[0].confirmedUnitPrice !== undefined;
-      if (confirmsPrices) {
-        // 관리자도 상품 행부터 갱신하므로 단가 조회부터 주문 커밋까지 같은 가격을 유지한다.
-        const ids = [...new Set(dto.items.map(item => item.productId))];
-        await tx.$queryRaw`SELECT id FROM "Product" WHERE id IN (${Prisma.join(ids)})
-          ORDER BY id FOR SHARE`;
-      }
+      // 관리자 변경과 같은 순서로 상품부터 잠가 판매 상태와 단가를 커밋까지 유지한다.
+      const productIds = [...new Set(dto.items.map(item => item.productId))];
+      await tx.$queryRaw`SELECT id FROM "Product" WHERE id IN (${Prisma.join(productIds)})
+        ORDER BY id FOR SHARE`;
       const byVariant = new Map<number, {
         productId: number; qty: number; variantId: number; confirmedUnitPrice?: number;
       }>();
@@ -249,9 +247,6 @@ export class OrdersService {
       const normalizedItems = [...byVariant.values()].sort((a, b) => a.variantId - b.variantId);
 
       // products 한번에 읽기
-      const productIds = Array.from(
-        new Set(normalizedItems.map((i) => i.productId)),
-      );
       const products = await tx.product.findMany({
         where: { id: { in: productIds }, isActive: true },
         select: {

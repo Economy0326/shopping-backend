@@ -3,8 +3,9 @@ import { Prisma } from '@prisma/client';
 import type { Request, Response, NextFunction } from 'express';
 import request from 'supertest';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { AdminProductsService } from '../src/features/admin/admin-products.service';
 import { checkoutApp, checkoutBody } from './checkout-http.fixture';
-import { product, queued } from './order-workflow.fixture';
+import { outcome, product, queued } from './order-workflow.fixture';
 
 const db = new PrismaService();
 let app: Awaited<ReturnType<typeof checkoutApp>>;
@@ -38,6 +39,116 @@ async function state(productId: number) {
   const stock = await db.productVariant.aggregate({ where: { productId }, _sum: { stock: true } });
   return { orders: orders.length, lines: orders.flatMap(o => o.items.map(i => i.qty)), stock: stock._sum.stock };
 }
+
+it.each([
+  { mode: 'distinct', requests: 100, successes: 10, orders: 10 },
+  { mode: 'replay', requests: 20, successes: 20, orders: 1 },
+])('measures bounded HTTP checkout contention with $requests $mode submissions', async scenario => {
+  const p = await product(db, 10);
+  const body = checkoutBody(p.productId);
+  const sharedKey = randomUUID();
+  const receiptsBefore = await db.checkoutAttempt.count();
+  const returnedIds = new Set<string>();
+  const counts = { successes: 0, outOfStock: 0, timeouts: 0, otherErrors: 0 };
+  const limit = 8;
+  let next = 0;
+  let inFlight = 0;
+  let peakInFlight = 0;
+  let observedBlocked = 0;
+  async function worker() {
+    while (next < scenario.requests) {
+      next++;
+      peakInFlight = Math.max(peakInFlight, ++inFlight);
+      try {
+        const key = scenario.mode === 'distinct' ? randomUUID() : sharedKey;
+        const res = await post(body, key).timeout({ deadline: 8000 });
+        if (res.status === 200 && typeof res.body.data?.id === 'string') {
+          counts.successes++;
+          returnedIds.add(res.body.data.id);
+        } else if (res.status === 409 && res.body.error?.code === 'OUT_OF_STOCK') {
+          counts.outOfStock++;
+        } else {
+          counts.otherErrors++;
+        }
+      } catch (error) {
+        if ((error as { timeout?: number }).timeout) counts.timeouts++;
+        else counts.otherErrors++;
+      } finally {
+        inFlight--;
+      }
+    }
+  }
+  const workers: Promise<void>[] = [];
+  try {
+    await db.$transaction(async tx => {
+      await tx.$executeRaw`SELECT id FROM "ProductVariant" WHERE id=${p.variantId} FOR UPDATE`;
+      for (let i = 0; i < limit; i++) workers.push(worker());
+      const deadline = Date.now() + 1500;
+      do {
+        const [row] = await db.$queryRaw<{ n: number }[]>`
+          SELECT count(DISTINCT pid)::int n FROM pg_locks JOIN pg_stat_activity USING (pid)
+          WHERE NOT granted AND datname=current_database()`;
+        observedBlocked = Math.max(observedBlocked, row.n);
+        if (observedBlocked >= limit) break;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      } while (Date.now() < deadline);
+    });
+  } finally {
+    await Promise.all(workers);
+  }
+  const stored = await state(p.productId);
+  const measured = {
+    mode: scenario.mode, requests: next, limit, peakInFlight, observedBlocked,
+    ...counts, distinctIds: returnedIds.size, orders: stored.orders,
+    items: stored.lines.length, units: stored.lines.reduce((a, b) => a + b, 0),
+    stock: stored.stock, receipts: (await db.checkoutAttempt.count()) - receiptsBefore,
+  };
+  console.info('checkout contention', JSON.stringify(measured));
+  expect(observedBlocked).toBeGreaterThanOrEqual(2);
+  expect(measured).toMatchObject({
+    requests: scenario.requests, peakInFlight: limit, successes: scenario.successes,
+    outOfStock: scenario.requests - scenario.successes, timeouts: 0, otherErrors: 0,
+    distinctIds: scenario.orders, orders: scenario.orders, items: scenario.orders,
+    units: scenario.orders, stock: 10 - scenario.orders, receipts: scenario.orders,
+  });
+  expect(await db.checkoutAttempt.count({ where: { orderId: { in: [...returnedIds] } } })).toBe(scenario.orders);
+}, 40000);
+
+it.each([
+  ['retire', 'catalog-first'], ['retire', 'checkout-first'],
+  ['deactivate', 'catalog-first'], ['deactivate', 'checkout-first'],
+])('orders an unpriced checkout against %s in %s order', async (edit, first) => {
+  const p = await product(db, 2);
+  const { name, categorySlug } = await db.product.findUniqueOrThrow({ where: { id: p.productId } });
+  const catalog = new AdminProductsService(db);
+  const change = async () => {
+    if (edit === 'deactivate') return catalog.remove(p.productId);
+    return catalog.upsert(p.productId, {
+      name, categorySlug, variantEdits: [{ id: p.variantId, isActive: false }],
+    });
+  };
+  const checkout = async () => await post(checkoutBody(p.productId), randomUUID());
+  const catalogFirst = first === 'catalog-first';
+  const receiptsBefore = await db.checkoutAttempt.count();
+  const results = await queued(db, Prisma.sql`SELECT id FROM "Product" WHERE id=${p.productId} FOR UPDATE`,
+    catalogFirst ? [change, checkout] : [checkout, change]);
+  expect(outcome(results[catalogFirst ? 0 : 1])).toEqual([200]);
+  const res = results[catalogFirst ? 1 : 0] as request.Response;
+  if (catalogFirst) {
+    expect([res.status, res.body.error?.code]).toEqual(
+      edit === 'deactivate' ? [404, 'NOT_FOUND'] : [400, 'INVALID_OPTION_COMBINATION'],
+    );
+  } else {
+    expect(res.status).toBe(200);
+  }
+  const saved = await db.product.findUniqueOrThrow({ where: { id: p.productId }, include: { variants: true } });
+  expect(saved.isActive).toBe(edit !== 'deactivate');
+  expect(saved.variants[0].isActive).toBe(edit !== 'retire');
+  expect(await state(p.productId)).toEqual(catalogFirst
+    ? { orders: 0, lines: [], stock: 2 }
+    : { orders: 1, lines: [1], stock: 1 });
+  expect(await db.checkoutAttempt.count() - receiptsBefore).toBe(catalogFirst ? 0 : 1);
+}, 20000);
 
 it.each(['sequential', 'concurrent', 'lost-response', 'different-keys'])('%s checkout', async mode => {
   const p = await product(db, 3);
