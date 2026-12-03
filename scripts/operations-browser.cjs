@@ -7,6 +7,8 @@ module.exports = async function operationsBrowser({ page, db, front, api, orderI
 
   await page.goto(front + '/admin/bank-account');
   const instructions = '합성 주문 입금 안내';
+  await page.getByRole('textbox').last().fill('초기 합성 입금 안내');
+  await Promise.all([saved('/system/policies/bankAccount', 'PUT'), button('저장').click()]);
   await page.getByRole('textbox').last().fill(instructions);
   await Promise.all([saved('/system/policies/bankAccount', 'PUT'), button('저장').click()]);
   await page.goto(front + '/order/' + orderId);

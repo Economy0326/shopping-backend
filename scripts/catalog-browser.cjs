@@ -194,6 +194,22 @@ async function smoke() {
     });
     await require('./session-cart-browser.cjs')({ browser, db, front, api, productId: id });
     await require('./operations-browser.cjs')({ page, db, front, api, orderId: order.id, guestReturnId });
+    const stockBeforeStop = await state();
+    await page.goto(front + '/admin/products/' + id + '/edit');
+    await page.getByRole('button', { name: '판매 중지', exact: true }).click();
+    const stopped = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url() === api + '/admin/products/' + id);
+    await page.getByRole('button', { name: '중지 확인' }).click();
+    assert.equal((await stopped).status(), 200);
+    await page.waitForURL('**/admin/products');
+    const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'sample', exact: true }) });
+    await row.getByText('판매 중지됨').waitFor();
+    assert.equal(await row.getByRole('link', { name: '상품 상세 보기' }).count(), 0);
+    assert.equal((await context.request.get(api + '/products/' + id)).status(), 404);
+    assert.equal((await db.product.findUniqueOrThrow({ where: { id } })).isActive, false);
+    assert.deepEqual(await state(), stockBeforeStop);
+    assert.deepEqual(await db.orderItem.findUniqueOrThrow({ where: { id: item.id } }), item);
+    console.log('Chrome: stopped product is hidden, existing order snapshot and variant stocks preserved');
+
   } finally {
     try {
       if (browser) await browser.close();

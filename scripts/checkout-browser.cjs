@@ -11,6 +11,7 @@ module.exports = async function checkoutBrowser({
   adminPage,
 }) {
   let guestReturnId;
+  let memberOrderId;
   await db.productVariant.updateMany({ where: { productId, isActive: true }, data: { priceDelta: -5 } });
   await db.productVariant.updateMany({ where: { productId: excludedId }, data: { priceDelta: 5 } });
   for (const scenario of ['member', 'guest-return', 'guest-cancel']) {
@@ -141,6 +142,7 @@ module.exports = async function checkoutBrowser({
       assert.equal(response.status(), 200);
       const id = (await response.json()).data.id;
       if (member) {
+        memberOrderId = id;
         assert.equal(id, committed);
         assert.ok(attemptKey);
         assert.equal(response.request().headers()['idempotency-key'], attemptKey);
@@ -170,6 +172,14 @@ module.exports = async function checkoutBrowser({
       assert.deepEqual(await variants(), reserved);
       if (scenario === 'guest-cancel') {
         await page.goto(front + '/guest-orders');
+        for (const [orderId, contact] of [[id, '010 1111 1111'], [memberOrderId, '010 0000 0000']]) {
+          await page.getByPlaceholder('주문번호').fill(orderId);
+          await page.getByPlaceholder('휴대폰 번호').fill(contact);
+          const denied = page.waitForResponse(r => r.request().method() === 'POST' && r.url() === api + '/orders/guest/lookup');
+          await page.getByRole('button', { name: '조회하기' }).click();
+          assert.equal((await denied).status(), 403);
+          assert.equal(page.url(), front + '/guest-orders');
+        }
         await page.getByPlaceholder('주문번호').fill(id);
         await page.getByPlaceholder('휴대폰 번호').fill('010 0000 0000');
         await page.getByRole('button', { name: '조회하기' }).click();
