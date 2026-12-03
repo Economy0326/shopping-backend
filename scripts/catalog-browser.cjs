@@ -44,6 +44,8 @@ async function smoke() {
         NODE_ENV: 'development',
         BROWSER: 'none',
         HOST: 'localhost',
+        REACT_APP_API_BASE: new URL(api).origin,
+        REACT_APP_API_PREFIX: new URL(api).pathname,
         PORT: '3001',
       },
     );
@@ -93,19 +95,37 @@ async function smoke() {
     await db.category.create({ data: { slug: 'outer', name: 'outer' } });
     const login = await post('/auth/login', credentials);
     const auth = { Authorization: 'Bearer ' + login.accessToken };
-    const { id } = await post(
-      '/admin/products',
-      {
-        name: 'sample',
-        categorySlug: 'outer',
-        price: 100,
-        variantEdits: [
-          { size: 'M', color: 'blue', stock: 4 },
-          { size: 'M', color: 'red', stock: 2 },
-        ],
-      },
-      auth,
-    );
+    await page.goto(front + '/admin/products/new');
+    await page.getByLabel('상품명').fill('sample');
+    await page.getByLabel('카테고리').selectOption('outer');
+    await page.getByLabel('가격').fill('100');
+    await page.getByLabel('사이즈', { exact: true }).first().fill('M');
+    await page.getByLabel('색상', { exact: true }).first().fill('blue');
+    await page.getByLabel('조합 재고').first().fill('3');
+    await page.getByRole('button', { name: '조합 추가' }).click();
+    await page.getByLabel('사이즈', { exact: true }).last().fill('M');
+    await page.getByLabel('색상', { exact: true }).last().fill('red');
+    await page.getByLabel('조합 재고').last().fill('2');
+    const created = page.waitForResponse(r => r.url() === api + '/admin/products' && r.request().method() === 'POST');
+    await page.getByRole('button', { name: '상품 등록', exact: true }).click();
+    const response = await created;
+    assert.equal(response.status(), 200);
+    const { id } = (await response.json()).data;
+    await page.waitForURL(front + '/product/' + id);
+    await page.goto(front + '/admin/products/' + id + '/edit');
+    await page.getByLabel('조합 재고').first().fill('4');
+    await page.getByRole('button', { name: '상품 수정', exact: true }).click();
+    await page.waitForURL('**/admin/products');
+    const stocks = await db.productVariant.findMany({ where: { productId: id }, orderBy: { id: 'asc' } });
+    assert.deepEqual(stocks.map(row => row.stock), [4, 2]);
+    const excluded = await post('/admin/products', {
+      name: 'unselected fixture', categorySlug: 'outer', price: 700,
+      variantEdits: [
+        { size: 'M', color: 'blue', stock: 2 },
+        { size: 'M', color: 'red', stock: 6 },
+        { size: 'L', color: 'blue', stock: 6 },
+      ],
+    }, auth);
     const order = await post(
       '/orders',
       {
@@ -169,12 +189,11 @@ async function smoke() {
       'Isolated Chrome: authenticated edit, stock, reference, active selection and cookie checks passed',
       before,
     );
-    await require('./checkout-browser.cjs')({
-      browser, db, front, api, productId: id,
-      postAsAdmin: (endpoint, data) => post(endpoint, data, auth),
+    const guestReturnId = await require('./checkout-browser.cjs')({
+      browser, db, front, api, productId: id, excludedId: excluded.id, adminPage: page,
     });
     await require('./session-cart-browser.cjs')({ browser, db, front, api, productId: id });
-    await require('./operations-browser.cjs')({ page, db, front, api, orderId: order.id });
+    await require('./operations-browser.cjs')({ page, db, front, api, orderId: order.id, guestReturnId });
   } finally {
     try {
       if (browser) await browser.close();

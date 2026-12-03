@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 
-module.exports = async function operationsBrowser({ page, db, front, api, orderId }) {
+module.exports = async function operationsBrowser({ page, db, front, api, orderId, guestReturnId }) {
   const button = name => page.getByRole('button', { name, exact: true });
   const saved = (suffix, method) => page.waitForResponse(r =>
     r.url() === api + suffix && r.request().method() === method && r.status() === 200);
@@ -39,13 +39,20 @@ module.exports = async function operationsBrowser({ page, db, front, api, orderI
   await button('new').click();
   await page.getByPlaceholder('제목', {exact:true}).fill('합성 공지');
   await page.getByPlaceholder('내용', {exact:true}).fill('등록 본문');
-  await Promise.all([saved('/admin/notices', 'POST'), button('저장').click()]);
+  const [created] = await Promise.all([saved('/admin/notices', 'POST'), button('저장').click()]);
+  const noticeId = (await created.json()).data.id;
   await page.getByText('등록 본문', {exact:true}).first().waitFor();
   await button('edit').click();
   await page.getByPlaceholder('내용', {exact:true}).fill('수정 본문');
-  await button('저장').click();
+  await Promise.all([saved('/admin/notices/' + noticeId, 'PATCH'), button('저장').click()]);
   await page.getByText('수정 본문', {exact:true}).first().waitFor();
-  const ret = await db.return.findFirstOrThrow({where:{status:'REQUESTED'}});
+  await button('delete').click();
+  await Promise.all([saved('/admin/notices/' + noticeId, 'DELETE'), button('삭제').click()]);
+  await page.getByText('공지가 없습니다.', {exact:true}).waitFor();
+  assert.equal(await db.notice.count({ where: { id: noticeId } }), 0);
+
+  const ret = await db.return.findUniqueOrThrow({ where: { orderId: guestReturnId } });
+  assert.equal(ret.status, 'REQUESTED');
   await page.goto(front + '/admin/returns');
   await page.getByPlaceholder('orderId 검색').fill(ret.orderId);
   await button('검색').click();
@@ -53,5 +60,19 @@ module.exports = async function operationsBrowser({ page, db, front, api, orderI
   await page.getByRole('link', { name:ret.orderId, exact:true }).waitFor();
   await page.getByRole('combobox').selectOption('REJECTED');
   await page.getByText('반품이 없습니다.', {exact:true}).waitFor();
-  console.log('Chrome: notice creation and editing, return filters and empty results passed');
+  await page.getByRole('combobox').selectOption('REQUESTED');
+  await page.getByRole('link', { name:ret.orderId, exact:true }).click();
+  const item = await db.orderItem.findFirstOrThrow({ where: { orderId: guestReturnId } });
+  const stock = () => db.productVariant.findUniqueOrThrow({ where: { id: item.variantId }, select: { stock: true } });
+  const before = await stock();
+  await page.getByPlaceholder('거절 사유(필수)').fill('합성 반품 거절');
+  await button('반품 거절').click();
+  await Promise.all([saved('/admin/returns/' + ret.id + '/reject', 'POST'), button('거절').click()]);
+  await page.getByText('REJECTED', { exact: true }).waitFor();
+  const rejected = await db.return.findUniqueOrThrow({ where: { id: ret.id } });
+  assert.equal(rejected.status, 'REJECTED');
+  assert.equal(rejected.reason, '합성 반품 거절');
+  assert.deepEqual(await stock(), before);
+  assert.equal(await db.refundLog.count({ where: { orderId: guestReturnId } }), 0);
+  console.log('Chrome: notice creation, edit, deletion, return filters and rejection without refund or restock passed');
 };
