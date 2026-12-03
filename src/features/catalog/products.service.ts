@@ -98,7 +98,7 @@ export class ProductsService {
         variants: {
           where: { isActive: true },
           orderBy: { id: 'asc' },
-          select: { stock: true, sizeOptionId: true, colorOptionId: true },
+          select: { stock: true, priceDelta: true, sizeOptionId: true, colorOptionId: true },
         },
       },
     });
@@ -172,6 +172,7 @@ export class ProductsService {
           size: p.options.find(o => o.id === v.sizeOptionId)?.value ?? '',
           color: p.options.find(o => o.id === v.colorOptionId)?.value ?? '',
           stock: v.stock,
+          priceDelta: v.priceDelta ?? 0,
         })),
 
         sizeGuideText: p.sizeGuideText,

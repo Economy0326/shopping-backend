@@ -130,7 +130,7 @@ it('keeps uneven stock and retired references through cancellation and full refu
   await expect(buy()).rejects.toThrow();
   expect(
     (await new ProductsService(db).detail(id)).data.combinations,
-  ).not.toContainEqual({ size: 'M', color: 'blue', stock: 1 });
+  ).not.toContainEqual(expect.objectContaining({ size: 'M', color: 'blue' }));
   await orders.cancelRequest(null, canceled.id, phone);
   await admin.remove(id);
   await expect(orders.detail(null, returned.id, phone)).resolves.toMatchObject({
@@ -170,6 +170,22 @@ it('keeps uneven stock and retired references through cancellation and full refu
     afterRefund: final.map((r) => r.stock),
     reference: v.id,
   });
+});
+
+it('publishes the signed price adjustment used for each purchasable combination', async () => {
+  const { id, rows, buy } = await fixture();
+  const variants = await rows();
+  const adjustments = [-5, 15, null, 0];
+  for (const [index, variant] of variants.entries()) {
+    await db.productVariant.update({ where: { id: variant.id }, data: { priceDelta: adjustments[index] } });
+  }
+  const { data } = await new ProductsService(db).detail(id);
+  expect(data.combinations.map(combo => combo.priceDelta)).toEqual([-5, 15, 0, 0]);
+  for (const combo of data.combinations) {
+    const order = await buy(orders, combo.size, combo.color);
+    expect(await db.orderItem.findFirstOrThrow({ where: { orderId: order.id } }))
+      .toMatchObject({ price: data.price + combo.priceDelta });
+  }
 });
 
 it('rolls back metadata and preceding stock edits on stale or invalid combinations', async () => {
