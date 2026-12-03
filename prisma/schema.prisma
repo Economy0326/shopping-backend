@@ -26,6 +26,11 @@ enum OrderStatus {
   CANCELED
 }
 
+enum CancellationSource {
+  CUSTOMER
+  DEPOSIT_EXPIRED
+}
+
 enum PaymentMethod {
   BANK_TRANSFER
 }
@@ -219,6 +224,9 @@ model Order {
   shippedAt   DateTime?
   deliveredAt DateTime?
   canceledAt  DateTime?
+  cancelSource CancellationSource?
+  cancelReason String?
+  cancelMemo   String?
 
   paymentMethod PaymentMethod @default(BANK_TRANSFER)
   depositor     String?

@@ -69,7 +69,7 @@ export class OrdersController {
     @Param('id') id: string,
     @Body() dto: CancelRequestDto,
   ) {
-    return this.orders.cancelRequest(user, id, dto.phone);
+    return this.orders.cancelRequest(user, id, dto.phone, dto);
   }
 
   @UseGuards(OrderAccessGuard)

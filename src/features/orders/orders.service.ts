@@ -526,6 +526,10 @@ export class OrdersService {
       status: order.status,
       createdAt: order.createdAt.toISOString(),
       expiresAt: order.expiresAt.toISOString(),
+      canceledAt: order.canceledAt?.toISOString() ?? null,
+      cancelSource: order.cancelSource,
+      cancelReason: order.cancelReason,
+      cancelMemo: order.cancelMemo,
 
       payment: {
         method: order.paymentMethod,
@@ -606,7 +610,10 @@ export class OrdersService {
     });
   }
 
-  async cancelRequest(user: CurrentUser | null, id: string, phone?: string) {
+  async cancelRequest(
+    user: CurrentUser | null, id: string, phone?: string,
+    details?: { reason?: string; memo?: string },
+  ) {
     const order = await this.prisma.order.findUnique({
       where: { id },
       include: { items: { orderBy: { variantId: 'asc' } } },
@@ -633,7 +640,10 @@ export class OrdersService {
     await this.prisma.$transaction(async (tx) => {
       const canceled = await tx.order.updateMany({
         where: { id, status: OrderStatus.AWAITING_DEPOSIT },
-        data: { status: OrderStatus.CANCELED, canceledAt: new Date() },
+        data: {
+          status: OrderStatus.CANCELED, canceledAt: new Date(), cancelSource: 'CUSTOMER',
+          cancelReason: details?.reason?.trim() || null, cancelMemo: details?.memo?.trim() || null,
+        },
       });
 
       if (canceled.count !== 1) {

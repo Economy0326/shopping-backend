@@ -1,4 +1,4 @@
-import { OrderStatus, ReturnStatus } from '@prisma/client';
+import { CancellationSource, OrderStatus, ReturnStatus } from '@prisma/client';
 import { emailToName } from '../../../shared/name';
 
 type PrismaOrderListRow = {
@@ -47,6 +47,9 @@ type PrismaOrderDetailRow = {
   shippedAt: Date | null;
   deliveredAt: Date | null;
   canceledAt: Date | null;
+  cancelSource: CancellationSource | null;
+  cancelReason: string | null;
+  cancelMemo: string | null;
   paymentMethod: string;
   depositor: string | null;
   receiverName: string;
@@ -181,6 +184,9 @@ export class OrderMapper {
 
       shippedAt: order.shippedAt ? order.shippedAt.toISOString() : null,
       deliveredAt: order.deliveredAt ? order.deliveredAt.toISOString() : null,
+      cancelSource: order.cancelSource,
+      cancelReason: order.cancelReason,
+      cancelMemo: order.cancelMemo,
       canceledAt: order.canceledAt ? order.canceledAt.toISOString() : null,
 
       isGuestOrder,

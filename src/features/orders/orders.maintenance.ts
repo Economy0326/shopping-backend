@@ -42,7 +42,7 @@ export class OrdersMaintenance implements OnModuleInit, OnModuleDestroy {
       this.prisma.$transaction(async tx => {
         const changed = await tx.order.updateMany({
           where: { id, status: OrderStatus.AWAITING_DEPOSIT, expiresAt: { lt: now } },
-          data: { status: OrderStatus.CANCELED, canceledAt: now },
+          data: { status: OrderStatus.CANCELED, canceledAt: now, cancelSource: 'DEPOSIT_EXPIRED' },
         });
         if (!changed.count) return 0;
         const items = await tx.orderItem.findMany({

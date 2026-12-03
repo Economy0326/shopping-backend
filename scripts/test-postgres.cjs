@@ -129,7 +129,10 @@ try {
     INSERT INTO "Order"(id,"expiresAt","receiverName","receiverPhone",zip,address1,address2,"grandTotal") VALUES ('upgrade',now(),'fixture','0','0','','',9);
     INSERT INTO "OrderItem"(id,"orderId","productId","variantId",qty,price,name) VALUES ('old','upgrade',-1,-1,1,9,'old');
     INSERT INTO "RefundLog"(id,"orderId",amount) VALUES ('old-refund','upgrade',9);`);
-  deploy();
+  for (const entry of ['20261202000000_variant_sale_status', '20261202010000_checkout_attempt']) {
+    fs.cpSync(path.join('prisma/migrations', entry), path.join(old, 'migrations', entry), { recursive: true });
+  }
+  deploy(['--schema', path.join(old, 'schema.prisma')]);
   sql(`DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM "OrderItem" i JOIN "ProductVariant" v ON v.id=i."variantId"
     WHERE i.id='old' AND v.id=-1 AND v.stock=3 AND v."isActive" AND i.price=9 AND i."orderId"='upgrade')
     THEN RAISE EXCEPTION 'upgrade lost inventory or reference'; END IF; END $$;`);
@@ -137,6 +140,19 @@ try {
     OR NOT EXISTS(SELECT 1 FROM "Order" WHERE id='upgrade' AND "grandTotal"=9)
     OR NOT EXISTS(SELECT 1 FROM "RefundLog" WHERE id='old-refund' AND "orderId"='upgrade' AND amount=9)
     THEN RAISE EXCEPTION 'unexpected legacy checkout migration'; END IF; END $$;`);
+  sql(`INSERT INTO "User"(id,email,password,"updatedAt") VALUES (-1,'upgrade@example.invalid','fixture',now());
+    INSERT INTO "Order"(id,"userId",status,"expiresAt","receiverName","receiverPhone",zip,address1,address2,"grandTotal")
+    VALUES ('previous-cancel',-1,'CANCELED',now(),'fixture','0','','','',9);
+    INSERT INTO "CheckoutAttempt"("scopeKey","requestHash","orderId") VALUES (repeat('a',64),repeat('b',64),'previous-cancel');`);
+  deploy();
+  sql(`DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM "Order" o JOIN "User" u ON u.id=o."userId"
+    JOIN "CheckoutAttempt" a ON a."orderId"=o.id WHERE o.id='previous-cancel' AND o.status='CANCELED'
+    AND o."cancelSource" IS NULL AND o."cancelReason" IS NULL AND o."cancelMemo" IS NULL
+    AND a."scopeKey"=repeat('a',64) AND a."requestHash"=repeat('b',64))
+    OR NOT EXISTS(SELECT 1 FROM "OrderItem" i JOIN "ProductVariant" v ON v.id=i."variantId"
+    JOIN "Order" o ON o.id=i."orderId" JOIN "RefundLog" r ON r."orderId"=o.id
+    WHERE i.id='old' AND i.price=9 AND v.id=-1 AND v.stock=3 AND o."grandTotal"=9 AND r.amount=9)
+    THEN RAISE EXCEPTION 'cancellation migration changed existing data'; END IF; END $$;`);
   if (process.argv[2] === '--browser')
     run(process.execPath, ['scripts/catalog-browser.cjs'], env);
   else

@@ -74,7 +74,7 @@ it.each(pairs)(
           return new OrdersMaintenance(client)[
             'cancelExpiredAwaitingDeposit'
           ]();
-        return new OrdersService(client).cancelRequest(null, id, phone);
+        return new OrdersService(client).cancelRequest(null, id, phone, { reason: 'caller ' + i, memo: 'memo ' + i });
       }),
     );
     const canceled = first !== 'deposit';
@@ -93,6 +93,9 @@ it.each(pairs)(
     ]);
     expect(row.status).toBe(canceled ? 'CANCELED' : 'DEPOSIT_CONFIRMED');
     expect(row.canceledAt !== null).toBe(canceled);
+    expect(row.cancelSource).toBe(first === 'cancel' ? 'CUSTOMER' : first === 'expire' ? 'DEPOSIT_EXPIRED' : null);
+    expect(row.cancelReason).toBe(first === 'cancel' ? 'caller 0' : null);
+    expect(row.cancelMemo).toBe(first === 'cancel' ? 'memo 0' : null);
     expect(await stock(p.variantId)).toBe(canceled ? 1 : 0);
     expect(await orderCount(p.variantId)).toBe(1);
     if (canceled) {
