@@ -21,7 +21,13 @@ export class SystemController {
     return this.system.policy(key);
   }
 
-  // ✅ 명세: PUT /system/policies/faq (admin)
+  @UseGuards(JwtAccessGuard, AdminGuard)
+  @Put('policies/bankAccount')
+  @HttpCode(200)
+  async updateBankAccount(@Body() dto: UpdatePolicyDto) {
+    return this.system.updatePolicy('bankAccount', dto.value);
+  }
+
   @UseGuards(JwtAccessGuard, AdminGuard)
   @Put('policies/faq')
   @HttpCode(200)
