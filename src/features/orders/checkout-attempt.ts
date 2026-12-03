@@ -13,7 +13,11 @@ export function checkoutAttempt(key: string | undefined, userId: number | null, 
   }
   const quantities = new Map<string, number>();
   for (const item of dto.items) {
-    const combination = JSON.stringify([item.productId, item.optionValues?.size?.trim() ?? '', item.optionValues?.color?.trim() ?? '']);
+    const identity: (string | number)[] = [
+      item.productId, item.optionValues?.size?.trim() ?? '', item.optionValues?.color?.trim() ?? '',
+    ];
+    if (item.confirmedUnitPrice !== undefined) identity.push(item.confirmedUnitPrice);
+    const combination = JSON.stringify(identity);
     quantities.set(combination, (quantities.get(combination) ?? 0) + item.qty);
   }
   const { receiver, payment } = dto;

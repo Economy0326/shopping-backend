@@ -34,6 +34,12 @@ class OptionValuesDto {
 }
 
 class OrderItemDto {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(DB_INT_MAX)
+  confirmedUnitPrice?: number;
+
   @IsInt()
   @Min(1)
   @Max(DB_INT_MAX)

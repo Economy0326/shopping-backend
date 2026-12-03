@@ -220,16 +220,30 @@ export class OrdersService {
         );
       }
 
-      const byVariant = new Map<number, { productId: number; qty: number; variantId: number }>();
+      const confirmsPrices = dto.items[0].confirmedUnitPrice !== undefined;
+      if (confirmsPrices) {
+        // 관리자도 상품 행부터 갱신하므로 단가 조회부터 주문 커밋까지 같은 가격을 유지한다.
+        const ids = [...new Set(dto.items.map(item => item.productId))];
+        await tx.$queryRaw`SELECT id FROM "Product" WHERE id IN (${Prisma.join(ids)})
+          ORDER BY id FOR SHARE`;
+      }
+      const byVariant = new Map<number, {
+        productId: number; qty: number; variantId: number; confirmedUnitPrice?: number;
+      }>();
       for (const item of dto.items) {
         const variantId = await this.resolveVariantId(tx, {
           productId: item.productId, optionValues: item.optionValues ?? {},
         });
-        const qty = (byVariant.get(variantId)?.qty ?? 0) + item.qty;
+        const previous = byVariant.get(variantId);
+        if (confirmsPrices !== (item.confirmedUnitPrice !== undefined) ||
+            (previous && previous.confirmedUnitPrice !== item.confirmedUnitPrice)) {
+          throw new HttpException({ code: 'VALIDATION_ERROR', message: '각 조합의 확인 단가를 일관되게 입력하세요.' }, 400);
+        }
+        const qty = (previous?.qty ?? 0) + item.qty;
         if (!Number.isSafeInteger(item.qty) || item.qty < 1 || qty > DB_INT_MAX) {
           throw new HttpException({ code: 'VALIDATION_ERROR', message: '주문 수량 범위를 확인하세요.' }, 400);
         }
-        byVariant.set(variantId, { productId: item.productId, qty, variantId });
+        byVariant.set(variantId, { productId: item.productId, qty, variantId, confirmedUnitPrice: item.confirmedUnitPrice });
       }
       // 입력 순서가 다른 주문도 같은 순서로 재고 행을 잠근다.
       const normalizedItems = [...byVariant.values()].sort((a, b) => a.variantId - b.variantId);
@@ -282,10 +296,12 @@ export class OrdersService {
         } as any);
       }
 
-      const orderItemsData: any[] = [];
+      const orderItemsData: Prisma.OrderItemUncheckedCreateWithoutOrderInput[] = [];
       let grandTotal = 0;
+      let priceChanged = false;
+      const currentPrices: { productId: number; optionValues: OptionValues; basePrice: number; priceDelta: number }[] = [];
 
-      // item별 재고 차감 + 스냅샷 생성
+      // 확인 단가와 주문 스냅샷은 같은 서버 가격에서 계산한다.
       for (const it of normalizedItems) {
         const p = pMap.get(it.productId);
         const v = vMap.get(it.variantId);
@@ -311,24 +327,12 @@ export class OrdersService {
           throw new HttpException({ code: 'INVALID_ORDER_AMOUNT', message: '상품 가격 또는 주문 총액 범위를 확인하세요.' }, 400);
         }
         grandTotal = total;
-
-        // 재고 차감(hold): stock >= qty일 때만 decrement
-        const dec = await tx.productVariant.updateMany({
-          where: {
-            id: it.variantId, isActive: true, stock: { gte: it.qty },
-            product: { isActive: true, categorySlug: { not: 'look' } },
-          },
-          data: { stock: { decrement: it.qty } },
-        });
-
-        if (dec.count !== 1) {
-          throw new ConflictException({
-            ...ERR.OUT_OF_STOCK,
-            details: { variantId: it.variantId },
-          } as any);
+        if (confirmsPrices) {
+          priceChanged ||= it.confirmedUnitPrice !== unitPrice;
+          currentPrices.push({ productId: p.id, basePrice, priceDelta: v.priceDelta ?? 0,
+            optionValues: { size: v.sizeOption?.value, color: v.colorOption?.value },
+          });
         }
-
-
 
         // 사용자에게 보여줄 옵션 요약(snapshot)
         const size = v.sizeOption?.value;
@@ -346,6 +350,29 @@ export class OrdersService {
         });
       }
 
+
+      if (priceChanged) {
+        throw new ConflictException({ code: 'ORDER_PRICE_CHANGED', message: '상품 가격이 변경되었습니다.',
+          details: { total: grandTotal, lines: currentPrices },
+        });
+      }
+
+      for (const it of normalizedItems) {
+        const dec = await tx.productVariant.updateMany({
+          where: {
+            id: it.variantId, isActive: true, stock: { gte: it.qty },
+            product: { isActive: true, categorySlug: { not: 'look' } },
+          },
+          data: { stock: { decrement: it.qty } },
+        });
+
+        if (dec.count !== 1) {
+          throw new ConflictException({
+            ...ERR.OUT_OF_STOCK,
+            details: { variantId: it.variantId },
+          } as any);
+        }
+      }
 
       const order = await tx.order.create({
         data: {

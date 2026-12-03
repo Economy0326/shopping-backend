@@ -81,6 +81,15 @@ module.exports = async function checkoutBrowser({
         await page.getByText('주문 결과를 확인하지 못했습니다', { exact: true }).waitFor();
         assert.deepEqual(await readState(), { orders: before.orders + 1, receipts: before.receipts + 1, stock: before.stock - 1 });
       }
+      if (!member) {
+        await db.product.update({ where: { id: productId }, data: { price: 125 } });
+        await page.getByRole('button', { name: '주문 생성', exact: true }).click();
+        await page.getByText('변경된 주문 금액을 확인해주세요', { exact: true }).waitFor();
+        assert.deepEqual(await readState(), before);
+        await page.getByRole('button', { name: '변경된 가격 확인' }).click();
+        await page.getByText('합계: 125원', { exact: true }).waitFor();
+        assert.deepEqual(await readState(), before);
+      }
       const submitted = page.waitForResponse(
         (res) =>
           res.url() === api + '/orders' && res.request().method() === 'POST',
@@ -107,7 +116,8 @@ module.exports = async function checkoutBrowser({
         include: { items: true },
       });
       assert.equal(order.userId, owner);
-      assert.equal(order.grandTotal, 100);
+      assert.equal(order.grandTotal, member ? 100 : 125);
+      assert.equal(order.items[0].price, order.grandTotal);
       assert.equal(order.items[0].qty, 1);
       if (!member) {
         await postAsAdmin('/admin/orders/' + id + '/deposit-confirm', {});
