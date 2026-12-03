@@ -1,67 +1,112 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { OrderStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { OrderStatus } from '@prisma/client';
+
+const batchSize = 50;
+type Deadline = 'expiresAt' | 'shippedAt';
+type Position = { time: Date; id: string; cutoff: Date };
 
 @Injectable()
 export class OrdersMaintenance implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(OrdersMaintenance.name);
   private timer?: NodeJS.Timeout;
+  private running?: Promise<void>;
+  private stopping = false;
+  private readonly positions: Partial<Record<Deadline, Position>> = {};
+
   constructor(private readonly prisma: PrismaService) {}
 
   onModuleInit() {
-    // 1분마다 돌림(개발/소규모)
     this.timer = setInterval(() => {
-      void this.tick().catch(() => undefined);
+      if (this.stopping || this.running) return;
+      this.running = this.tick().catch(() => {
+        this.logger.error('주문 자동화 회차 실패');
+      }).finally(() => { this.running = undefined; });
     }, 60_000);
   }
 
-  onModuleDestroy() {
+  async onModuleDestroy() {
+    this.stopping = true;
     clearInterval(this.timer);
+    await this.running;
   }
 
   private async tick() {
     await this.cancelExpiredAwaitingDeposit();
-    await this.autoDeliverShipped();
+    if (!this.stopping) await this.autoDeliverShipped();
   }
 
   private async cancelExpiredAwaitingDeposit() {
     const now = new Date();
-    const targets = await this.prisma.order.findMany({
-      where: { status: OrderStatus.AWAITING_DEPOSIT, expiresAt: { lt: now } },
-      include: { items: { orderBy: { variantId: 'asc' } } },
-      take: 50,
-    });
-
-    for (const o of targets) {
-      await this.prisma.$transaction(async (tx) => {
-        const canceled = await tx.order.updateMany({
-          where: { id: o.id, status: OrderStatus.AWAITING_DEPOSIT },
-          data: { status: OrderStatus.CANCELED, canceledAt: new Date() },
+    await this.processBatch('expiresAt', OrderStatus.AWAITING_DEPOSIT, now, id =>
+      this.prisma.$transaction(async tx => {
+        const changed = await tx.order.updateMany({
+          where: { id, status: OrderStatus.AWAITING_DEPOSIT, expiresAt: { lt: now } },
+          data: { status: OrderStatus.CANCELED, canceledAt: now },
         });
-        if (canceled.count !== 1) return;
-
-        // 상태 전이를 선점한 작업만 재고를 복구한다.
-        for (const it of o.items) {
-          if (it.variantId) {
-            await tx.productVariant.update({
-              where: { id: it.variantId },
-              data: { stock: { increment: it.qty } },
-            });
-          }
+        if (!changed.count) return 0;
+        const items = await tx.orderItem.findMany({
+          where: { orderId: id }, orderBy: { variantId: 'asc' }, select: { variantId: true, qty: true },
+        });
+        for (const item of items) {
+          if (item.variantId !== null) await tx.productVariant.update({
+            where: { id: item.variantId }, data: { stock: { increment: item.qty } },
+          });
         }
-      });
-    }
+        return changed.count;
+      })
+    );
   }
 
   private async autoDeliverShipped() {
     const now = new Date();
-    const sevenDaysAgo = new Date(now.getTime() - 7 * 86_400_000);
-
-    await this.prisma.order.updateMany({
-      where: {
-        status: OrderStatus.SHIPPED,
-        shippedAt: { lt: sevenDaysAgo },
-      },
-      data: { status: OrderStatus.DELIVERED, deliveredAt: now },
+    const cutoff = new Date(now.getTime() - 7 * 86_400_000);
+    await this.processBatch('shippedAt', OrderStatus.SHIPPED, cutoff, async id => {
+      const changed = await this.prisma.order.updateMany({
+        where: { id, status: OrderStatus.SHIPPED, shippedAt: { lt: cutoff } },
+        data: { status: OrderStatus.DELIVERED, deliveredAt: now },
+      });
+      return changed.count;
     });
+  }
+
+  private async processBatch(field: Deadline, status: OrderStatus, cutoff: Date, apply: (id: string) => Promise<number>) {
+    const after = this.positions[field];
+    const sweepCutoff = after?.cutoff ?? cutoff;
+    const where: Prisma.OrderWhereInput = { status, [field]: { lt: sweepCutoff } };
+    if (after) where.OR = [
+      { [field]: { gt: after.time } },
+      { [field]: after.time, id: { gt: after.id } },
+    ];
+
+    let rows;
+    try {
+      rows = await this.prisma.order.findMany({
+        where, orderBy: [{ [field]: 'asc' }, { id: 'asc' }], take: batchSize,
+        select: { id: true, expiresAt: true, shippedAt: true },
+      });
+    } catch {
+      this.logger.warn(`작업 조회 실패 status=${status}`);
+      return;
+    }
+
+    let changed = 0;
+    let failed = 0;
+    let firstError: string | undefined;
+    for (const row of rows) {
+      try {
+        changed += await apply(row.id);
+      } catch (error) {
+        failed++;
+        firstError ??= error instanceof Prisma.PrismaClientKnownRequestError ? error.code : 'ORDER_WRITE_FAILED';
+      }
+    }
+    // 실패한 앞쪽 주문이 다음 페이지를 막지 않도록 마지막 후보를 기준으로 순회한다.
+    const last = rows[rows.length - 1];
+    const time = last?.[field];
+    this.positions[field] = rows.length === batchSize && last && time ? { id: last.id, time, cutoff: sweepCutoff } : undefined;
+    const summary = `status=${status} selected=${rows.length} changed=${changed} failed=${failed}`;
+    if (failed) this.logger.warn(summary + " error=" + firstError);
+    else if (rows.length) this.logger.debug(summary);
   }
 }
