@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -133,9 +134,12 @@ it('keeps inactive items out of public detail and checkout and validates admin p
     data: { isActive: false },
   });
   const api = request(app.getHttpServer());
+  const admin = await db.user.create({
+    data: { email: randomUUID() + '@example.invalid', password: 'unused', role: 'admin' },
+  });
   const jwt = app
     .get(JwtService)
-    .sign({ sub: 1, role: 'admin' }, { secret: process.env.JWT_ACCESS_SECRET });
+    .sign({ sub: admin.id, role: 'admin' }, { secret: process.env.JWT_ACCESS_SECRET });
   expect((await api.get('/api/v1/products/' + p.productId)).status).toBe(404);
   expect(
     (

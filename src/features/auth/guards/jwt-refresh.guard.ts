@@ -1,10 +1,10 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
-import type { CurrentUser } from '../../../shared/current-user';
+import { invalidRefresh, type RefreshProof } from '../auth-session';
 
 @Injectable()
 export class JwtRefreshGuard extends AuthGuard('jwt-refresh') {
-  handleRequest<TUser = CurrentUser>(
+  handleRequest<TUser = RefreshProof>(
     err: unknown,
     user: TUser | false | null,
   ): TUser {
@@ -13,11 +13,11 @@ export class JwtRefreshGuard extends AuthGuard('jwt-refresh') {
         throw err;
       }
 
-      throw new UnauthorizedException();
+      throw invalidRefresh();
     }
 
     if (!user) {
-      throw new UnauthorizedException();
+      throw invalidRefresh();
     }
 
     return user;

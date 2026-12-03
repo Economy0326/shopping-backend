@@ -3,11 +3,15 @@ import {
   Controller,
   Get,
   Post,
+  Req,
   Res,
   UseGuards,
   HttpCode,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
+import { readRefreshCookie } from './auth.cookies';
+import type { RefreshProof } from './auth-session';
+import type { AccessJwtPayload } from './strategies/jwt-access.strategy';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -47,15 +51,15 @@ export class AuthController {
     return this.auth.me(user);
   }
 
-  // 로그아웃은 access 없이도 가능하지만, access 있으면 hash 제거까지 수행
   @UseGuards(OptionalJwtAccessGuard)
   @Post('logout')
   @HttpCode(200)
   async logout(
-    @User() user: CurrentUser | undefined,
+    @User() user: AccessJwtPayload | undefined,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    return this.auth.logout(user?.sub ?? null, res);
+    return this.auth.logout(user, readRefreshCookie(req), res);
   }
 
   @UseGuards(JwtAccessGuard)
@@ -87,9 +91,9 @@ export class AuthController {
   @Post('refresh')
   @HttpCode(200)
   async refresh(
-    @User() user: CurrentUser,
+    @User() proof: RefreshProof,
     @Res({ passthrough: true }) res: Response,
   ) {
-    return this.auth.refresh(user, res);
+    return this.auth.refresh(proof, res);
   }
 }

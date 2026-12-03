@@ -1,5 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import cookieParser from 'cookie-parser';
 import { AppModule } from '../src/app.module';
 import { HttpExceptionFilter } from '../src/shared/http-exception.filter';
 import { ResponseTransformInterceptor } from '../src/shared/response-transform.interceptor';
@@ -10,6 +11,7 @@ export async function checkoutApp(configure?: (app: import('@nestjs/common').INe
     imports: [AppModule],
   }).compile();
   const app = module.createNestApplication();
+  app.use(cookieParser());
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(
     new ValidationPipe({

@@ -1,4 +1,4 @@
-import type { CookieOptions, Response } from 'express';
+import type { CookieOptions, Request, Response } from 'express';
 
 export function refreshCookieName() {
   return process.env.REFRESH_COOKIE_NAME ||
@@ -15,6 +15,11 @@ function getSameSite(): CookieOptions['sameSite'] {
     : sameSiteRaw === 'strict'
       ? 'strict'
       : 'lax';
+}
+
+export function readRefreshCookie(req: Request): string | null {
+  const token: unknown = req.cookies?.[refreshCookieName()];
+  return typeof token === 'string' && token.length > 0 ? token : null;
 }
 
 function parseDurationToMs(input: string, fallbackMs: number) {
