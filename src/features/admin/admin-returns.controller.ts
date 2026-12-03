@@ -13,7 +13,7 @@ import { JwtAccessGuard } from '../auth/guards/jwt-access.guard';
 import { AdminGuard } from '../../shared/guards/admin.guard';
 import { PrismaService } from '../../prisma/prisma.service';
 import { parsePageSize } from '../../shared/pagination';
-import { ReturnStatus } from '@prisma/client';
+import { Prisma, ReturnStatus } from '@prisma/client';
 import type { QueryParams } from '../../shared/current-user';
 
 @UseGuards(JwtAccessGuard, AdminGuard)
@@ -24,10 +24,28 @@ export class AdminReturnsController {
   @Get()
   async list(@Query() query: QueryParams) {
     const { page, size, skip, take } = parsePageSize(query, 20, 100);
+    const { status, q } = query;
+    const invalid = () => new HttpException({
+      code: 'VALIDATION_ERROR', message: '반품 검색 조건이 올바르지 않습니다', details: {},
+    }, 400);
+    const where: Prisma.ReturnWhereInput = {};
+    if (status !== undefined && status !== '') {
+      const valid = Object.values(ReturnStatus).find(value => value === status);
+      if (!valid) throw invalid();
+      where.status = valid;
+    }
+    if (q !== undefined) {
+      if (typeof q !== 'string' || q.trim().length > 100) throw invalid();
+      const term = q.trim();
+      if (term && !/^[a-z0-9-]+$/i.test(term)) throw invalid();
+      if (term) where.orderId = { contains: term, mode: 'insensitive' };
+    }
+    if (!Number.isSafeInteger(skip) || !Number.isSafeInteger(take)) throw invalid();
     const [total, rows] = await this.prisma.$transaction([
-      this.prisma.return.count({}),
+      this.prisma.return.count({ where }),
       this.prisma.return.findMany({
-        orderBy: { createdAt: 'desc' },
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
         take,
         select: {
