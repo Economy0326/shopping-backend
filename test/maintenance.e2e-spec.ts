@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { OrdersMaintenance } from '../src/features/orders/orders.maintenance';
 import { buy, orderLock, product, queued } from './order-workflow.fixture';
@@ -46,6 +47,7 @@ it('moves past a full failed page, retries failed rows and continues delivery', 
   await db.order.createMany({ data: ids.map(id => ({ ...data, id })) });
   const shipped = await db.order.create({ data: { ...data, id: prefix + '-shipped', status: 'SHIPPED', shippedAt: data.expiresAt } });
   const worker = new OrdersMaintenance(db);
+  const warnings = jest.spyOn(Logger.prototype, 'warn');
   // 실패 대상은 임시 테이블에 식별한 합성 주문으로만 제한한다.
   await db.$executeRaw`CREATE TABLE maintenance_failure (id text primary key)`;
   try {
@@ -56,13 +58,22 @@ it('moves past a full failed page, retries failed rows and continues delivery', 
     const canceled = () => db.order.count({ where: { id: { in: ids }, status: 'CANCELED' } });
     await worker['tick']();
     expect(await canceled()).toBe(0);
+    const reference = createHash('sha256').update(ids[0]).digest('hex').slice(0, 16);
+    expect(warnings).toHaveBeenCalledWith(expect.stringContaining('orderRef=' + reference));
+    expect(JSON.stringify(warnings.mock.calls)).not.toContain(prefix);
     expect((await db.order.findUniqueOrThrow({ where: { id: shipped.id } })).status).toBe('DELIVERED');
     await worker['tick']();
     expect(await canceled()).toBe(1);
+    await db.$executeRaw`DELETE FROM maintenance_failure WHERE id <> ${ids[0]}`;
+    await worker['tick']();
+    expect(await canceled()).toBe(50);
     await db.$executeRaw`DELETE FROM maintenance_failure`;
+    // 한 페이지를 다 읽은 뒤에는 다음 페이지 끝에서 처음으로 돌아온다.
+    await worker['tick']();
     await worker['tick']();
     expect(await canceled()).toBe(51);
   } finally {
+    warnings.mockRestore();
     await db.$executeRaw`DROP TRIGGER IF EXISTS maintenance_test_fail ON "Order"`;
     await db.$executeRaw`DROP FUNCTION IF EXISTS maintenance_test_fail()`;
     await db.$executeRaw`DROP TABLE maintenance_failure`;

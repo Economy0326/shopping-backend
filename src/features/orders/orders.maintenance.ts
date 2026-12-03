@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { OrderStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -92,13 +93,18 @@ export class OrdersMaintenance implements OnModuleInit, OnModuleDestroy {
 
     let changed = 0;
     let failed = 0;
-    let firstError: string | undefined;
+    let failureSample: string | undefined;
     for (const row of rows) {
       try {
         changed += await apply(row.id);
       } catch (error) {
         failed++;
-        firstError ??= error instanceof Prisma.PrismaClientKnownRequestError ? error.code : 'ORDER_WRITE_FAILED';
+        if (!failureSample) {
+          const code = error instanceof Prisma.PrismaClientKnownRequestError ? error.code : 'ORDER_WRITE_FAILED';
+          // 비회원 조회에 쓰는 주문번호 원문은 로그에서 제외한다.
+          const reference = createHash('sha256').update(row.id).digest('hex').slice(0, 16);
+          failureSample = `error=${code} orderRef=${reference}`;
+        }
       }
     }
     // 실패한 앞쪽 주문이 다음 페이지를 막지 않도록 마지막 후보를 기준으로 순회한다.
@@ -106,7 +112,7 @@ export class OrdersMaintenance implements OnModuleInit, OnModuleDestroy {
     const time = last?.[field];
     this.positions[field] = rows.length === batchSize && last && time ? { id: last.id, time, cutoff: sweepCutoff } : undefined;
     const summary = `status=${status} selected=${rows.length} changed=${changed} failed=${failed}`;
-    if (failed) this.logger.warn(summary + " error=" + firstError);
+    if (failureSample) this.logger.warn(summary + " " + failureSample);
     else if (rows.length) this.logger.debug(summary);
   }
 }
