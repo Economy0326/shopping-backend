@@ -2,7 +2,7 @@
   "moduleFileExtensions": ["js", "json", "ts"],
   "rootDir": ".",
   "testEnvironment": "node",
-  "setupFilesAfterEnv": ["<rootDir>/verify-cluster.cjs"],
+  "globalSetup": "<rootDir>/verify-cluster.cjs",
   "testRegex": ".e2e-spec.ts$",
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
