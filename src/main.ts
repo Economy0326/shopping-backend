@@ -6,6 +6,7 @@ import { HttpExceptionFilter } from './shared/http-exception.filter';
 import { ResponseTransformInterceptor } from './shared/response-transform.interceptor';
 import * as express from 'express';
 import * as path from 'path';
+import { browserCors } from './shared/browser-origin';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -13,39 +14,7 @@ async function bootstrap() {
 
   app.setGlobalPrefix('api/v1');
 
-  const originEnv = process.env.CORS_ORIGIN ?? 'http://localhost:3000';
-  const allowedOrigins = originEnv
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  app.enableCors({
-    origin: (
-      requestOrigin: string | undefined,
-      callback: (err: Error | null, allow?: boolean) => void,
-    ) => {
-      if (!requestOrigin) {
-        callback(null, true);
-        return;
-      }
-
-      if (allowedOrigins.includes(requestOrigin)) {
-        callback(null, true);
-        return;
-      }
-
-      console.error('[CORS] Blocked origin:', requestOrigin);
-      callback(new Error(`Not allowed by CORS: ${requestOrigin}`), false);
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'x-silent-auth',
-      'idempotency-key',
-    ],
-  });
+  app.enableCors(browserCors());
 
   app.use(cookieParser());
   app.useGlobalPipes(
@@ -60,9 +29,9 @@ async function bootstrap() {
 
   app.use(express.static(path.join(process.cwd(), 'public')));
 
-  const port = Number(process.env.PORT ?? 8080);
-  await app.listen(port);
+  const port = Number(process.env.PORT ?? 8081);
+  if (process.env.NODE_ENV === 'test') await app.listen(port, 'localhost');
+  else await app.listen(port);
   console.log(`🚀 API running on port ${port} (prefix: /api/v1)`);
-  console.log('[CORS] allowed origins:', allowedOrigins);
 }
 void bootstrap();

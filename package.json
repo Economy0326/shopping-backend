@@ -7,6 +7,7 @@
   "license": "UNLICENSED",
   "scripts": {
     "build": "nest build",
+    "typecheck": "tsc --noEmit --incremental false",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
@@ -14,10 +15,13 @@
     "start:prod": "node dist/src/main.js",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "test": "jest",
+    "posttest": "node test/admin-upload.test.cjs",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "test:e2e": "node scripts/test-postgres.cjs",
+    "test:browser:setup": "npm install --prefix .tmp/browser playwright-core@1.65.2 --no-audit --no-fund",
+    "test:pg16:windows": "npm install --prefix .tmp/pg16 @embedded-postgres/windows-x64@16.16.0-beta.19 --no-audit --no-fund",
     "seed": "prisma db seed",
     "make:admin": "ts-node scripts/make-admin.ts"
   },
@@ -30,14 +34,13 @@
     "@nestjs/core": "^11.0.1",
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/passport": "^11.0.5",
-    "@nestjs/platform-express": "^11.1.11",
+    "@nestjs/platform-express": "^11.2.6",
     "@prisma/client": "^6.19.3",
     "bcryptjs": "^2.4.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.3",
     "cookie-parser": "^1.4.7",
-    "fast-xml-parser": "^5.3.6",
-    "multer": "^2.2.0",
+    "multer": "^2.5.0",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "reflect-metadata": "^0.2.2",
@@ -74,7 +77,7 @@
     "typescript-eslint": "^8.20.0"
   },
   "overrides": {
-    "multer": "^2.2.0"
+    "multer": "$multer"
   },
   "jest": {
     "moduleFileExtensions": [
@@ -83,6 +86,7 @@
       "ts"
     ],
     "rootDir": "src",
+    "setupFiles": ["<rootDir>/../test/unit-isolation.cjs"],
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
       "^.+\\.(t|j)s$": "ts-jest"

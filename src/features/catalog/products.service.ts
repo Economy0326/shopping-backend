@@ -72,7 +72,7 @@ export class ProductsService {
 
   async detail(id: number) {
     const p = await this.prisma.product.findUnique({
-      where: { id },
+      where: { id, isActive: true },
       select: {
         id: true,
         categorySlug: true,
@@ -96,8 +96,9 @@ export class ProductsService {
 
         // stock 계산(내부용): 응답에 variants는 내보내지 않음
         variants: {
+          where: { isActive: true },
           orderBy: { id: 'asc' },
-          select: { stock: true, sizeOptionId: true, colorOptionId: true },
+          select: { stock: true, priceDelta: true, sizeOptionId: true, colorOptionId: true },
         },
       },
     });
@@ -144,6 +145,7 @@ export class ProductsService {
 
     if (!isLook) {
       for (const opt of p.options) {
+        if (!optionStockSum.has(opt.id)) continue;
         const key = opt.groupKey;
         if (!groupsMap.has(key)) {
           groupsMap.set(key, {
@@ -166,6 +168,12 @@ export class ProductsService {
         name: p.name,
         price: p.price ?? 0,
         description: p.description,
+        combinations: p.variants.map(v => ({
+          size: p.options.find(o => o.id === v.sizeOptionId)?.value ?? '',
+          color: p.options.find(o => o.id === v.colorOptionId)?.value ?? '',
+          stock: v.stock,
+          priceDelta: v.priceDelta ?? 0,
+        })),
 
         sizeGuideText: p.sizeGuideText,
         productInfoText: p.productInfoText,

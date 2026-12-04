@@ -2,12 +2,17 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
+  IsISO8601,
   IsInt,
   IsOptional,
   IsString,
   Min,
+  Max,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
+
+import { DB_INT_MAX } from '../../../shared/db-int';
 
 class OptionGroupOptionDto {
   @IsString() value!: string;
@@ -23,11 +28,26 @@ class OptionGroupDto {
   options!: OptionGroupOptionDto[];
 }
 
+export class VariantEditDto {
+  @IsOptional() @IsInt() @Min(1) id?: number;
+  @IsOptional() @IsString() size?: string;
+  @IsOptional() @IsString() color?: string;
+  @IsOptional() @IsInt() @Min(0) expectedStock?: number;
+  @IsOptional() @IsInt() @Min(0) stock?: number;
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
 export class AdminUpsertProductDto {
+  @IsOptional() @IsISO8601() expectedUpdatedAt?: string;
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => VariantEditDto)
+  variantEdits?: VariantEditDto[];
   @IsString() categorySlug!: string;
   @IsString() name!: string;
 
-  @IsOptional() @IsInt() price?: number;
+  @ValidateIf((_, value) => value !== undefined) @IsInt() @Min(0) @Max(DB_INT_MAX) price?: number;
   @IsOptional() @IsString() description?: string;
 
   @IsOptional() @IsString() sizeGuideText?: string;

@@ -1,3 +1,4 @@
+import type { CancellationSource } from '@prisma/client';
 import { BuyerDto } from './buyer.dto';
 import { OrderAmountsDto } from '../../../shared/dto/orders/order-amounts.dto';
 import { OrderShippingDto } from '../../../shared/dto/orders/order-shipping.dto';
@@ -6,6 +7,9 @@ import { OrderItemDto } from '../../../shared/dto/orders/order-item.dto';
 
 export class AdminOrderDetailDto {
   id!: string;
+  cancelSource!: CancellationSource | null;
+  cancelReason!: string | null;
+  cancelMemo!: string | null;
   status!: string;
   createdAt!: string;
   expiresAt!: string | null;

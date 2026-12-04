@@ -1,4 +1,9 @@
-import type { CookieOptions, Response } from 'express';
+import type { CookieOptions, Request, Response } from 'express';
+
+export function refreshCookieName() {
+  return process.env.REFRESH_COOKIE_NAME ||
+    (process.env.NODE_ENV === 'production' ? 'refresh_token' : 'shopping_refresh_token');
+}
 
 function getSameSite(): CookieOptions['sameSite'] {
   const sameSiteRaw = String(
@@ -10,6 +15,11 @@ function getSameSite(): CookieOptions['sameSite'] {
     : sameSiteRaw === 'strict'
       ? 'strict'
       : 'lax';
+}
+
+export function readRefreshCookie(req: Request): string | null {
+  const token: unknown = req.cookies?.[refreshCookieName()];
+  return typeof token === 'string' && token.length > 0 ? token : null;
 }
 
 function parseDurationToMs(input: string, fallbackMs: number) {
@@ -34,37 +44,29 @@ function parseDurationToMs(input: string, fallbackMs: number) {
 }
 
 export function setRefreshCookie(res: Response, token: string) {
-  const secure = String(process.env.COOKIE_SECURE ?? 'false') === 'true';
-  const sameSite = getSameSite();
-
-  const domain = (process.env.COOKIE_DOMAIN ?? '').trim();
-
   const maxAge = parseDurationToMs(
     process.env.REFRESH_EXPIRES_IN ?? '14d',
     14 * 86_400_000,
   );
 
-  res.cookie('refresh_token', token, {
-    httpOnly: true,
-    secure,
-    sameSite,
-    domain: domain.length ? domain : undefined,
-    path: '/',
+  res.cookie(refreshCookieName(), token, {
+    ...refreshCookieOptions(),
     maxAge,
   });
 }
 
 export function clearRefreshCookie(res: Response) {
-  const secure = String(process.env.COOKIE_SECURE ?? 'false') === 'true';
+  res.clearCookie(refreshCookieName(), refreshCookieOptions());
+}
+
+function refreshCookieOptions(): CookieOptions {
   const sameSite = getSameSite();
-
-  const domain = (process.env.COOKIE_DOMAIN ?? '').trim();
-
-  res.clearCookie('refresh_token', {
+  return {
     httpOnly: true,
-    secure,
+    secure: process.env.NODE_ENV === 'production' ||
+      sameSite === 'none' || process.env.COOKIE_SECURE === 'true',
     sameSite,
-    domain: domain.length ? domain : undefined,
+    domain: process.env.COOKIE_DOMAIN?.trim() || undefined,
     path: '/',
-  });
+  };
 }

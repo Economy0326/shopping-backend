@@ -1,3 +1,4 @@
+import type { CancellationSource } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsInt,
@@ -49,6 +50,10 @@ class ReturnDto {
 export class UserOrderDetailDto {
   @IsString()
   id!: string;
+  cancelSource!: CancellationSource | null;
+  cancelReason!: string | null;
+  cancelMemo!: string | null;
+  canceledAt!: string | null;
 
   @IsString()
   status!: string;

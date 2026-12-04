@@ -1,6 +1,8 @@
 import { IsOptional, IsString } from 'class-validator';
 
-export class ReturnRequestDto {
+import { OrderContactDto } from './order-contact.dto';
+
+export class ReturnRequestDto extends OrderContactDto {
   @IsOptional()
   @IsString()
   reason?: string;

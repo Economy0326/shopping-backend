@@ -9,9 +9,13 @@ import { OrderStatus, ReturnStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ERR } from '../../shared/errors';
 import { makeId } from '../../shared/ids';
+import { DB_INT_MAX } from '../../shared/db-int';
+import { transitionOrder } from './order-transition';
 import { parsePageSize } from '../../shared/pagination';
 import { CreateOrderDto } from './dto/create-order.dto';
 import type { CurrentUser, QueryParams } from '../../shared/current-user';
+
+import { checkoutAttempt, replayCheckout } from './checkout-attempt';
 
 type TxClient = Prisma.TransactionClient;
 
@@ -94,40 +98,24 @@ export class OrdersService {
     ) {
       throw new HttpException(
         {
-          code: 'VALIDATION_ERROR',
+          code: 'INVALID_OPTION_COMBINATION',
           message: 'optionValues 값이 비어있습니다',
-          details: { productId, optionValues: params.optionValues },
+          details: { productId },
         },
         400,
       );
     }
 
-    // 이 상품에 옵션 자체가 있는지 확인(있는데 optionValues가 비면 400)
-    const hasAnyOptions = await tx.productOption.findFirst({
-      where: { productId },
-      select: { id: true },
-    });
-
-    // 옵션 없는 상품(=DEFAULT variant) 허용
-    if (!hasAnyOptions) {
+    // 과거 주문을 위해 남긴 옵션은 기본 조합의 판매를 막지 않는다.
+    if (!sizeValue && !colorValue) {
       const v = await tx.productVariant.findFirst({
-        where: { productId, sizeOptionId: null, colorOptionId: null },
+        where: { productId, isActive: true, sizeOptionId: null, colorOptionId: null },
         select: { id: true },
       });
-      if (!v) {
-        throw new NotFoundException({
-          ...ERR.VARIANT_NOT_FOUND,
-          details: { productId, reason: 'no default variant' },
-        } as any);
-      }
-      return v.id;
-    }
-
-    // 옵션 있는 상품인데 optionValues가 둘 다 비어있으면 명세상 400
-    if (!sizeValue && !colorValue) {
+      if (v) return v.id;
       throw new HttpException(
         {
-          code: 'VALIDATION_ERROR',
+          code: 'INVALID_OPTION_COMBINATION',
           message: '옵션이 있는 상품은 optionValues가 필요합니다',
           details: { productId },
         },
@@ -154,9 +142,9 @@ export class OrdersService {
     if (sizeValue && !sizeOpt) {
       throw new HttpException(
         {
-          code: 'VALIDATION_ERROR',
+          code: 'INVALID_OPTION_COMBINATION',
           message: 'optionValues.size가 상품 옵션과 일치하지 않습니다',
-          details: { productId, size: sizeValue },
+          details: { productId },
         },
         400,
       );
@@ -164,9 +152,9 @@ export class OrdersService {
     if (colorValue && !colorOpt) {
       throw new HttpException(
         {
-          code: 'VALIDATION_ERROR',
+          code: 'INVALID_OPTION_COMBINATION',
           message: 'optionValues.color가 상품 옵션과 일치하지 않습니다',
-          details: { productId, color: colorValue },
+          details: { productId },
         },
         400,
       );
@@ -176,7 +164,7 @@ export class OrdersService {
     const colorId = colorOpt?.id ?? null;
 
     const found = await tx.productVariant.findFirst({
-      where: { productId, sizeOptionId: sizeId, colorOptionId: colorId },
+      where: { productId, isActive: true, sizeOptionId: sizeId, colorOptionId: colorId },
       select: { id: true },
     });
 
@@ -185,7 +173,6 @@ export class OrdersService {
         ...ERR.VARIANT_NOT_FOUND,
         details: {
           productId,
-          optionValues: params.optionValues,
           sizeId,
           colorId,
         },
@@ -196,7 +183,7 @@ export class OrdersService {
   }
 
   // items는 optionValues 기반만 허용
-  async create(user: CurrentUser | null, dto: CreateOrderDto) {
+  async create(user: CurrentUser | null, dto: CreateOrderDto, key?: string) {
     if (!dto.items?.length) {
       throw new HttpException(
         {
@@ -211,11 +198,17 @@ export class OrdersService {
     const now = new Date();
     const expiresAt = addHours(now, 12);
     const orderId = makeId('O');
+    const userId = user ? this.toUserId(user) : null;
+    const attempt = checkoutAttempt(key, userId, dto);
 
     return this.prisma.$transaction(async (tx) => {
+      if (attempt) {
+        const previous = await replayCheckout(tx, attempt);
+        if (previous) return previous;
+      }
       // receiver.address 정규화 (zip/zipcode 모두 허용)
       const zip =
-        dto.receiver.address?.zip ?? dto.receiver.address?.zipcode ?? '';
+        (dto.receiver.address?.zip ?? dto.receiver.address?.zipcode ?? '').trim();
       if (!zip) {
         throw new HttpException(
           {
@@ -227,36 +220,33 @@ export class OrdersService {
         );
       }
 
-      // items 정규화 (variantId 확정)
-      const normalizedItems: Array<{
-        productId: number;
-        qty: number;
-        variantId: number;
-      }> = [];
-      for (const it of dto.items) {
-        //  optionValues undefined 방지 + 레거시 options 흡수(원치 않으면 options 부분 제거)
-        const ovRaw = it.optionValues ?? {};
-        const optionValues: OptionValues = {
-          size: ovRaw.size,
-          color: ovRaw.color,
-        };
-
+      const confirmsPrices = dto.items[0].confirmedUnitPrice !== undefined;
+      // 관리자 변경과 같은 순서로 상품부터 잠가 판매 상태와 단가를 커밋까지 유지한다.
+      const productIds = [...new Set(dto.items.map(item => item.productId))];
+      await tx.$queryRaw`SELECT id FROM "Product" WHERE id IN (${Prisma.join(productIds)})
+        ORDER BY id FOR SHARE`;
+      const byVariant = new Map<number, {
+        productId: number; qty: number; variantId: number; confirmedUnitPrice?: number;
+      }>();
+      for (const item of dto.items) {
         const variantId = await this.resolveVariantId(tx, {
-          productId: it.productId,
-          optionValues,
+          productId: item.productId, optionValues: item.optionValues ?? {},
         });
-
-        normalizedItems.push({
-          productId: it.productId,
-          qty: it.qty,
-          variantId,
-        });
+        const previous = byVariant.get(variantId);
+        if (confirmsPrices !== (item.confirmedUnitPrice !== undefined) ||
+            (previous && previous.confirmedUnitPrice !== item.confirmedUnitPrice)) {
+          throw new HttpException({ code: 'VALIDATION_ERROR', message: '각 조합의 확인 단가를 일관되게 입력하세요.' }, 400);
+        }
+        const qty = (previous?.qty ?? 0) + item.qty;
+        if (!Number.isSafeInteger(item.qty) || item.qty < 1 || qty > DB_INT_MAX) {
+          throw new HttpException({ code: 'VALIDATION_ERROR', message: '주문 수량 범위를 확인하세요.' }, 400);
+        }
+        byVariant.set(variantId, { productId: item.productId, qty, variantId, confirmedUnitPrice: item.confirmedUnitPrice });
       }
+      // 입력 순서가 다른 주문도 같은 순서로 재고 행을 잠근다.
+      const normalizedItems = [...byVariant.values()].sort((a, b) => a.variantId - b.variantId);
 
       // products 한번에 읽기
-      const productIds = Array.from(
-        new Set(normalizedItems.map((i) => i.productId)),
-      );
       const products = await tx.product.findMany({
         where: { id: { in: productIds }, isActive: true },
         select: {
@@ -301,10 +291,12 @@ export class OrdersService {
         } as any);
       }
 
-      const orderItemsData: any[] = [];
+      const orderItemsData: Prisma.OrderItemUncheckedCreateWithoutOrderInput[] = [];
       let grandTotal = 0;
+      let priceChanged = false;
+      const currentPrices: { productId: number; optionValues: OptionValues; basePrice: number; priceDelta: number }[] = [];
 
-      // item별 재고 차감 + 스냅샷 생성
+      // 확인 단가와 주문 스냅샷은 같은 서버 가격에서 계산한다.
       for (const it of normalizedItems) {
         const p = pMap.get(it.productId);
         const v = vMap.get(it.variantId);
@@ -323,22 +315,19 @@ export class OrdersService {
           );
         }
 
-        // 재고 차감(hold): stock >= qty일 때만 decrement
-        const dec = await tx.productVariant.updateMany({
-          where: { id: it.variantId, stock: { gte: it.qty } },
-          data: { stock: { decrement: it.qty } },
-        });
-
-        if (dec.count !== 1) {
-          throw new ConflictException({
-            ...ERR.OUT_OF_STOCK,
-            details: { variantId: it.variantId },
-          } as any);
+        const basePrice = p.price ?? 0;
+        const unitPrice = basePrice + (v.priceDelta ?? 0);
+        const total = grandTotal + unitPrice * it.qty;
+        if (basePrice < 0 || unitPrice < 0 || unitPrice > DB_INT_MAX || total > DB_INT_MAX) {
+          throw new HttpException({ code: 'INVALID_ORDER_AMOUNT', message: '상품 가격 또는 주문 총액 범위를 확인하세요.' }, 400);
         }
-
-        const unitPrice = (p.price ?? 0) + (v.priceDelta ?? 0);
-        const lineTotal = unitPrice * it.qty;
-        grandTotal += lineTotal;
+        grandTotal = total;
+        if (confirmsPrices) {
+          priceChanged ||= it.confirmedUnitPrice !== unitPrice;
+          currentPrices.push({ productId: p.id, basePrice, priceDelta: v.priceDelta ?? 0,
+            optionValues: { size: v.sizeOption?.value, color: v.colorOption?.value },
+          });
+        }
 
         // 사용자에게 보여줄 옵션 요약(snapshot)
         const size = v.sizeOption?.value;
@@ -356,12 +345,35 @@ export class OrdersService {
         });
       }
 
-      const userId = user ? this.toUserId(user) : null;
+
+      if (priceChanged) {
+        throw new ConflictException({ code: 'ORDER_PRICE_CHANGED', message: '상품 가격이 변경되었습니다.',
+          details: { total: grandTotal, lines: currentPrices },
+        });
+      }
+
+      for (const it of normalizedItems) {
+        const dec = await tx.productVariant.updateMany({
+          where: {
+            id: it.variantId, isActive: true, stock: { gte: it.qty },
+            product: { isActive: true, categorySlug: { not: 'look' } },
+          },
+          data: { stock: { decrement: it.qty } },
+        });
+
+        if (dec.count !== 1) {
+          throw new ConflictException({
+            ...ERR.OUT_OF_STOCK,
+            details: { variantId: it.variantId },
+          } as any);
+        }
+      }
 
       const order = await tx.order.create({
         data: {
           id: orderId,
           userId,
+          checkoutAttempt: attempt ? { create: attempt } : undefined,
           status: OrderStatus.AWAITING_DEPOSIT,
           createdAt: now,
           expiresAt,
@@ -386,7 +398,7 @@ export class OrdersService {
       });
 
       return { id: order.id };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   async list(user: CurrentUser, query: QueryParams) {
@@ -509,6 +521,10 @@ export class OrdersService {
       status: order.status,
       createdAt: order.createdAt.toISOString(),
       expiresAt: order.expiresAt.toISOString(),
+      canceledAt: order.canceledAt?.toISOString() ?? null,
+      cancelSource: order.cancelSource,
+      cancelReason: order.cancelReason,
+      cancelMemo: order.cancelMemo,
 
       payment: {
         method: order.paymentMethod,
@@ -584,27 +600,18 @@ export class OrdersService {
 
     this.ensureOrderAccess(user, order, phone);
 
-    if (order.status === OrderStatus.DELIVERED) return true;
-
-    if (order.status !== OrderStatus.SHIPPED) {
-      throw new HttpException(
-        { ...ERR.INVALID_ORDER_STATUS, details: { status: order.status } },
-        400,
-      );
-    }
-
-    await this.prisma.order.update({
-      where: { id },
-      data: { status: OrderStatus.DELIVERED, deliveredAt: new Date() },
+    return transitionOrder(this.prisma, id, OrderStatus.SHIPPED, {
+      status: OrderStatus.DELIVERED, deliveredAt: new Date(),
     });
-
-    return true;
   }
 
-  async cancelRequest(user: CurrentUser | null, id: string, phone?: string) {
+  async cancelRequest(
+    user: CurrentUser | null, id: string, phone?: string,
+    details?: { reason?: string; memo?: string },
+  ) {
     const order = await this.prisma.order.findUnique({
       where: { id },
-      include: { items: true },
+      include: { items: { orderBy: { variantId: 'asc' } } },
     });
 
     if (!order) {
@@ -628,7 +635,10 @@ export class OrdersService {
     await this.prisma.$transaction(async (tx) => {
       const canceled = await tx.order.updateMany({
         where: { id, status: OrderStatus.AWAITING_DEPOSIT },
-        data: { status: OrderStatus.CANCELED, canceledAt: new Date() },
+        data: {
+          status: OrderStatus.CANCELED, canceledAt: new Date(), cancelSource: 'CUSTOMER',
+          cancelReason: details?.reason?.trim() || null, cancelMemo: details?.memo?.trim() || null,
+        },
       });
 
       if (canceled.count !== 1) {
@@ -671,7 +681,7 @@ export class OrdersService {
   ) {
     const order = await this.prisma.order.findUnique({
       where: { id },
-      include: { return: true },
+      select: { status: true, userId: true, receiverPhone: true },
     });
 
     if (!order) {
@@ -690,26 +700,25 @@ export class OrdersService {
       );
     }
 
-    if (order.return) {
-      throw new HttpException(
-        {
-          ...ERR.RETURN_ALREADY_EXISTS,
-          details: { returnId: order.return.id },
-        },
-        409,
-      );
-    }
-
-    const ret = await this.prisma.return.create({
+    const [created] = await this.prisma.return.createManyAndReturn({
       data: {
         orderId: id,
         status: ReturnStatus.REQUESTED,
         reason: reason ?? null,
         memo: memo ?? null,
       },
+      skipDuplicates: true,
       select: { id: true, status: true },
     });
+    if (created) return created;
 
-    return { id: ret.id, status: ret.status };
+    const existing = await this.prisma.return.findUniqueOrThrow({
+      where: { orderId: id },
+      select: { id: true },
+    });
+    throw new HttpException(
+      { ...ERR.RETURN_ALREADY_EXISTS, details: { returnId: existing.id } },
+      409,
+    );
   }
 }

@@ -15,7 +15,7 @@ import { JwtAccessGuard } from '../auth/guards/jwt-access.guard';
 import { AdminGuard } from '../../shared/guards/admin.guard';
 import { PrismaService } from '../../prisma/prisma.service';
 import { parsePageSize } from '../../shared/pagination';
-import { makeId } from 'src/shared/ids';
+import { makeId } from '../../shared/ids';
 import { Prisma } from '@prisma/client';
 import type { QueryParams } from '../../shared/current-user';
 

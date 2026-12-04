@@ -7,9 +7,13 @@ import {
   Query,
   UseGuards,
   HttpCode,
+  Headers,
 } from '@nestjs/common';
 import { JwtAccessGuard } from '../auth/guards/jwt-access.guard';
-import { OptionalJwtAccessGuard } from '../auth/guards/optional-jwt-access.guard';
+import { OrderAccessGuard } from './order-access.guard';
+import { OrderContactDto } from './dto/order-contact.dto';
+import { GuestOrderLookupDto } from './dto/guest-order-lookup.dto';
+import { CancelRequestDto } from './dto/cancel-request.dto';
 import { User } from '../../shared/decorators/user.decorator';
 import type { CurrentUser, QueryParams } from '../../shared/current-user';
 import { OrdersService } from './orders.service';
@@ -20,20 +24,18 @@ import { ReturnRequestDto } from './dto/return-request.dto';
 export class OrdersController {
   constructor(private readonly orders: OrdersService) {}
 
-  @UseGuards(OptionalJwtAccessGuard)
+  @UseGuards(OrderAccessGuard)
   @Post()
   @HttpCode(200)
-  async create(@User() user: CurrentUser | null, @Body() dto: CreateOrderDto) {
-    return this.orders.create(user, dto);
+  async create(@User() user: CurrentUser | null, @Body() dto: CreateOrderDto, @Headers('idempotency-key') key?: string) {
+    return this.orders.create(user, dto, key);
   }
 
+  @UseGuards(OrderAccessGuard)
   @Post('guest/lookup')
   @HttpCode(200)
-  async guestLookup(
-    @Body('orderId') orderId: string,
-    @Body('phone') phone: string,
-  ) {
-    return this.orders.detail(null, orderId, phone);
+  async guestLookup(@Body() dto: GuestOrderLookupDto) {
+    return this.orders.detail(null, dto.orderId, dto.phone);
   }
 
   @UseGuards(JwtAccessGuard)
@@ -42,56 +44,42 @@ export class OrdersController {
     return this.orders.list(user, query);
   }
 
-  @UseGuards(OptionalJwtAccessGuard)
+  @UseGuards(OrderAccessGuard)
   @Get(':id')
-  async detail(
-    @User() user: CurrentUser | null,
-    @Param('id') id: string,
-    @Query('phone') phone?: string,
-  ) {
-    return this.orders.detail(user, id, phone);
+  async detail(@User() user: CurrentUser | null, @Param('id') id: string) {
+    return this.orders.detail(user, id);
   }
 
-  @UseGuards(OptionalJwtAccessGuard)
+  @UseGuards(OrderAccessGuard)
   @Post(':id/confirm')
   @HttpCode(200)
   async confirm(
     @User() user: CurrentUser | null,
     @Param('id') id: string,
-    @Query('phone') queryPhone?: string,
-    @Body('phone') bodyPhone?: string,
+    @Body() dto: OrderContactDto,
   ) {
-    return this.orders.confirmDelivered(user, id, queryPhone ?? bodyPhone);
+    return this.orders.confirmDelivered(user, id, dto.phone);
   }
 
-  @UseGuards(OptionalJwtAccessGuard)
+  @UseGuards(OrderAccessGuard)
   @Post(':id/cancel-request')
   @HttpCode(200)
   async cancel(
     @User() user: CurrentUser | null,
     @Param('id') id: string,
-    @Query('phone') queryPhone?: string,
-    @Body('phone') bodyPhone?: string,
+    @Body() dto: CancelRequestDto,
   ) {
-    return this.orders.cancelRequest(user, id, queryPhone ?? bodyPhone);
+    return this.orders.cancelRequest(user, id, dto.phone, dto);
   }
 
-  @UseGuards(OptionalJwtAccessGuard)
+  @UseGuards(OrderAccessGuard)
   @Post(':id/return-request')
   @HttpCode(200)
   async returnReq(
     @User() user: CurrentUser | null,
     @Param('id') id: string,
     @Body() dto: ReturnRequestDto,
-    @Query('phone') queryPhone?: string,
-    @Body('phone') bodyPhone?: string,
   ) {
-    return this.orders.returnRequest(
-      user,
-      id,
-      dto.reason,
-      dto.memo,
-      queryPhone ?? bodyPhone,
-    );
+    return this.orders.returnRequest(user, id, dto.reason, dto.memo, dto.phone);
   }
 }

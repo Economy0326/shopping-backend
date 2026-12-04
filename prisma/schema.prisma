@@ -26,6 +26,11 @@ enum OrderStatus {
   CANCELED
 }
 
+enum CancellationSource {
+  CUSTOMER
+  DEPOSIT_EXPIRED
+}
+
 enum PaymentMethod {
   BANK_TRANSFER
 }
@@ -173,6 +178,7 @@ model ProductOption {
 }
 
 model ProductVariant {
+  isActive      Boolean  @default(true)
   id            Int      @id @default(autoincrement())
   productId     Int
   sizeOptionId  Int?
@@ -198,7 +204,15 @@ model ProductVariant {
   @@index([colorOptionId])
 }
 
+model CheckoutAttempt {
+  scopeKey    String @id @db.Char(64)
+  requestHash String @db.Char(64)
+  orderId     String @unique
+  order       Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
 model Order {
+  checkoutAttempt CheckoutAttempt?
   id String @id
 
   userId Int?
@@ -210,6 +224,9 @@ model Order {
   shippedAt   DateTime?
   deliveredAt DateTime?
   canceledAt  DateTime?
+  cancelSource CancellationSource?
+  cancelReason String?
+  cancelMemo   String?
 
   paymentMethod PaymentMethod @default(BANK_TRANSFER)
   depositor     String?

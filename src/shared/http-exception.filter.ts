@@ -42,13 +42,21 @@ export class HttpExceptionFilter implements ExceptionFilter {
           code = 'VALIDATION_ERROR';
           message = '요청 값이 올바르지 않습니다';
           details = { errors: r.message };
+        } else if (
+          status === 404 &&
+          !r.code &&
+          /^Cannot [A-Z]+ /.test(r.message ?? '')
+        ) {
+          // Nest의 기본 404 메시지에는 원본 요청 URL이 포함된다.
+          message = '리소스를 찾을 수 없습니다';
+          code = 'NOT_FOUND';
         } else {
           message = r.message ?? message;
           details = r.details ?? {};
         }
       }
     } else {
-      console.error('[Unhandled]', exception);
+      console.error('[Unhandled] request failed');
     }
 
     res.status(status).json({
@@ -57,7 +65,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
         message,
         details: {
           ...details,
-          path: req.url,
+          path: req.route?.path ?? '/',
         },
       },
     });
